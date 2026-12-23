@@ -1,6 +1,6 @@
 # Countertop design software: version 1 design
 
-Status: **waiting for approval**. Items marked *(my call)* were not decided by the owner and are open to change.
+Status: **approved 2026-12-23**, with 2 cm laminated edges added to stage 1. Items marked *(my call)* were not decided by the owner and are open to change.
 
 ## Purpose
 
@@ -82,13 +82,31 @@ Plan and 3D can also be shown side by side. Selecting something in one selects i
 Defaults are *(my call)*, based on common US practice, and are all editable in Settings.
 
 **Units.** Inches with fractions to 1/16", or millimetres. Typing `25 1/2`, `25.5` or `2' 1 1/2` gives the same
-result. Lengths are stored as whole numbers of 1/1000 mm, so rounding never builds up. Display rounds; exports do not.
+result. Lengths are stored as whole numbers of 1/10000 mm, which holds 1/16" exactly. Display rounds; exports do not.
 
 **Tops.** Default depth 25 1/2", front overhang 1 1/2", thickness 3 cm (2 cm available), height 36". Walls can be out of
 square: any corner angle can be typed.
 
-**Edges.** Each side is *finished*, *against wall* or *appliance*. Only finished sides take an edge profile: eased,
-bevel, half bullnose, full bullnose, ogee, mitered.
+**Edges.** Each side is *finished*, *against wall* or *appliance*. Only finished sides take an edge. An edge is a
+*build* plus a *profile*:
+
+| Build | Available on | Finished height |
+|---|---|---|
+| Single | 2 cm, 3 cm | slab thickness |
+| Laminated, 2 layers | 2 cm | 4 cm |
+| Laminated, 3 layers | 2 cm | 6 cm |
+| Mitered apron | 2 cm, 3 cm | typed, default 2 1/2" |
+
+| Profile | Available on |
+|---|---|
+| Eased, pencil round, bevel | every build |
+| Half bullnose, full bullnose | single and laminated |
+| Ogee, Dupont | laminated, and single 3 cm (2 cm alone is too thin) |
+| Stepped (each lower layer set back 3/8") | laminated only |
+
+A finished side becomes *laminated, 2 layers* when a top is changed to 2 cm *(my call)*, and *single* when changed back
+to 3 cm. Dimensions are always to the outermost face. The properties panel shows a cross-section with the glue lines,
+and the totals include the length of laminated strip needed.
 
 **Cutouts.** Sinks (undermount, drop-in, farmhouse), cooktops and holes. Each has a size, corner radius, setback, and an
 optional make and model. Version 1 ships generic sizes and lets users save their own. Any cutout can be marked "cut
@@ -124,7 +142,7 @@ Sending a package gives it a revision number and keeps a copy of what was sent, 
 **Customer PDF.** 3D views, plan with overall sizes, chosen material, edge and sink, and a signature line.
 
 **Files.** Each design is one `.ctop` file (a zip of the model as JSON plus photos) with a version number so later
-releases can open older files. Saving writes a new file and then swaps it in. A recovery copy is saved every minute.
+releases can open older files. Saving writes a new file and then swaps it in. A recovery copy is saved within a few seconds of each change.
 Undo covers every model change.
 
 ## How it is built
@@ -160,16 +178,17 @@ src/
 
 ### Building the installer
 
-Development and tests run on Linux. GitHub Actions builds the Windows installer, on request or for a release only,
-because Actions minutes are limited on private repositories.
+Development and tests run on Linux. GitHub Actions builds the Windows installer on request or for a release. The
+repository is public, so Actions minutes are free.
 
 ## Build order
 
 Each stage ends with something that can be opened and tried.
 
-1. **Draw:** app window, straight / L / U / island tops, typed dimensions, undo, save and open.
-2. **See:** 3D view, materials, edge profiles. First Windows installer.
-3. **Detail:** cutouts, backsplash, radii, seams, waterfall ends, warnings.
+1. **Draw:** app window, straight / L / U / island tops, typed dimensions, 2 cm and 3 cm, laminated edges with
+   cross-sections, undo, save and open. First Windows installer, so it can be tried.
+2. **See:** 3D view, materials, edge profiles in 3D, overhang and cabinet height.
+3. **Detail:** free outlines and out-of-square corners, cutouts, backsplash, radii, seams, waterfall ends, warnings.
 4. **Send:** fabricator package, DXF, customer PDF, revisions.
 5. **Room:** walls, windows, doors and cabinet boxes for context.
 
