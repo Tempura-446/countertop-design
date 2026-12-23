@@ -85,7 +85,7 @@ test('a photo becomes a material and is saved in the design', async ({ start, di
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.locator('.canvas')).toHaveAttribute('data-drawn', '1');
   await page.keyboard.press('Control+s');
-  await expect(page).toHaveTitle('photo.ctop - Countertop Design');
+  await expect(page).toHaveTitle('photo.ctop - Countertop Design', { timeout: 20_000 });
   const d = read(file);
   expect(d.materials[0]).toMatchObject({ name: 'Slab 12', width: 100 * 254000, height: 50 * 254000 });
   expect(d.tops[0]!.material).toBe(d.materials[0]!.key);

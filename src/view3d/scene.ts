@@ -7,7 +7,7 @@ import { roundedOutline, splashSolid, topSolid, type Solid } from '../geometry/s
 import { INCH } from '../geometry/units';
 import type { Design, Top } from '../model/design';
 import { furnish, makeLooks } from './furniture';
-import { FRAMES, lit, Refiner, skyLight, sunLight, type Stage } from './refine';
+import { drawnByProcessor, FRAMES, lit, Refiner, skyLight, sunLight, type Stage } from './refine';
 import { FLOOR_SIZE } from './stone';
 import { floorTexture, isFine, photoTexture, stoneTexture } from './textures';
 
@@ -51,6 +51,7 @@ export class Scene3D {
   private readonly floor: THREE.Mesh<THREE.CircleGeometry, THREE.MeshStandardMaterial>;
   private readonly stage: Stage;
   private readonly refiner: Refiner;
+  private readonly weak: boolean;
   private readonly drawn = new Map<number, Drawn>();
   private readonly materials = new Map<string, THREE.MeshPhysicalMaterial>();
   private readonly marks = new THREE.Group();
@@ -84,12 +85,13 @@ export class Scene3D {
     this.scene.environment = this.environment.texture;
     this.scene.environmentIntensity = 0.55;
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.weak = drawnByProcessor(this.renderer);
+    this.sun.shadow.mapSize.setScalar(this.weak ? 1024 : 2048);
     this.sun.shadow.normalBias = 0.3;
     this.sun.shadow.radius = 4;
 
     this.sky.castShadow = true;
-    this.sky.shadow.mapSize.set(1024, 1024);
+    this.sky.shadow.mapSize.setScalar(this.weak ? 512 : 1024);
     this.sky.shadow.normalBias = 0.5;
     this.sky.shadow.radius = 2;
 
@@ -100,7 +102,7 @@ export class Scene3D {
     this.floor.receiveShadow = true;
     this.scene.add(this.floor, this.sun, this.sun.target, this.sky, this.sky.target, this.marks);
     this.stage = { renderer: this.renderer, scene: this.scene, camera: this.camera, sun: this.sun, sky: this.sky, ambient: this.ambient };
-    this.refiner = new Refiner(this.stage);
+    this.refiner = new Refiner(this.stage, 1, 1, !this.weak);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.maxPolarAngle = Math.PI * 0.495;
@@ -295,21 +297,22 @@ export class Scene3D {
   private async refine(run: number): Promise<void> {
     await this.refiner.finished();
     const started = performance.now();
+    const enough = this.weak ? 1 : 3;
     for (let slow = 0; run === this.run; ) {
       const began = performance.now();
       this.refiner.addFrame();
       await this.refiner.finished();
       if (run !== this.run) return;
       const took = performance.now() - began;
-      // the first frame also prepares things, so one slow frame proves nothing
+      // the first frame also prepares things, so one slow frame proves nothing about a graphics card
       slow = took > TOO_SLOW ? slow + 1 : 0;
       const { count } = this.refiner;
       const done = count >= FRAMES || performance.now() - started > PATIENCE;
-      if (slow < 3 || count > 32) {
+      if (slow < enough || count > 32) {
         // the first few frames alone look patchy, so they are blended in
         this.refiner.present(done ? 1 : THREE.MathUtils.smoothstep(count, 4, 32));
       }
-      if (done || slow >= 3) {
+      if (done || slow >= enough) {
         if (!done && count <= 32) this.refiner.present(0);
         if ([...this.drawn.values()].every((d) => isFine(d.top.material)) && isFine('floor')) this.box.dataset.refined = String(count);
         return;

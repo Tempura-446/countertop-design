@@ -96,10 +96,10 @@ export class Refiner {
   });
   private readonly quad = new FullScreenQuad();
 
-  constructor(private readonly s: Stage, width = 1, height = 1) {
+  constructor(private readonly s: Stage, width = 1, height = 1, smooth = true) {
     const exact = s.renderer.extensions.has('EXT_color_buffer_float') ? THREE.FloatType : THREE.HalfFloatType;
     const plain = { type: exact, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter } as const;
-    this.live = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 });
+    this.live = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: smooth ? 4 : 0 });
     this.frame = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType });
     this.sum = new THREE.WebGLRenderTarget(width, height, plain);
     this.next = new THREE.WebGLRenderTarget(width, height, plain);
@@ -181,7 +181,7 @@ export class Refiner {
   busy(): boolean {
     if (!this.fence) return false;
     const gl = this.s.renderer.getContext() as WebGL2RenderingContext;
-    if (gl.clientWaitSync(this.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return true;
+    if (gl.getSyncParameter(this.fence, gl.SYNC_STATUS) === gl.UNSIGNALED) return true;
     gl.deleteSync(this.fence);
     this.fence = null;
     return false;
@@ -204,6 +204,13 @@ export class Refiner {
     this.show.dispose();
     this.quad.dispose();
   }
+}
+
+/** Whether 3D is drawn by the processor because there is no usable graphics card, which is many times slower. */
+export function drawnByProcessor(renderer: THREE.WebGLRenderer): boolean {
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return info !== null && /swiftshader|llvmpipe|basic render/i.test(String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
 }
 
 export const sunLight = () => new THREE.DirectionalLight('#fff6ea', SUN);
