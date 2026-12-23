@@ -1,0 +1,60 @@
+{
+  "name": "countertop-design",
+  "productName": "Countertop Design",
+  "version": "0.3.0",
+  "description": "Countertop design, drawings and fabricator packages",
+  "author": "Tempura-446",
+  "private": true,
+  "type": "module",
+  "main": "dist/desktop/main.cjs",
+  "scripts": {
+    "build": "vite build && node scripts/build-desktop.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "installer": "npm run build && electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/earcut": "3.0.0",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.188.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "earcut": "3.3.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "konva": "10.14.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-konva": "19.3.2",
+    "three": "0.188.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  },
+  "build": {
+    "appId": "com.tempura446.countertopdesign",
+    "files": [
+      "dist/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Countertop-Design-Setup-${version}.${ext}"
+    }
+  }
+}
