@@ -25,6 +25,8 @@ const BACKGROUND = '#dde1e2';
 const STILL = 220;
 /** A slow graphics card stops early with what it has. */
 const PATIENCE = 20_000;
+/** Frames this slow would make the whole program sluggish, so only saved pictures are refined then. */
+const TOO_SLOW = 350;
 const PICK = '#0b6fb8';
 
 interface Drawn {
@@ -55,9 +57,11 @@ export class Scene3D {
   private readonly environment: THREE.WebGLRenderTarget;
   private look: Look = 'corner';
   private showWalls = true;
-  private queued = 0;
+  private queued = false;
+  private frame = 0;
+  /** Changes with every drawing, so older refining knows to stop. */
+  private run = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private started = 0;
   private gone = false;
   /** While a picture is being made, changes wait here. */
   private waiting: (() => void)[] | null = null;
@@ -203,8 +207,7 @@ export class Scene3D {
       const end = performance.now() + PATIENCE;
       while (refiner.count < FRAMES && (refiner.count < 12 || performance.now() < end)) {
         refiner.addFrame();
-        refiner.finish();
-        await new Promise((done) => setTimeout(done));
+        await refiner.finished();
         if (this.gone) throw new Error('The 3D view was closed.');
       }
       const ratio = this.renderer.getPixelRatio();
@@ -260,48 +263,60 @@ export class Scene3D {
   }
 
   private pause(): void {
-    cancelAnimationFrame(this.queued);
+    this.run++;
+    this.queued = false;
+    cancelAnimationFrame(this.frame);
     clearTimeout(this.timer);
-    this.queued = 0;
   }
 
   /** Something changed: show it at once, then refine it once things are still. */
   private draw(): void {
     if (this.waiting || this.gone) return;
-    clearTimeout(this.timer);
-    if (this.started) cancelAnimationFrame(this.queued);
-    else if (this.queued) return;
-    this.started = 0;
+    this.run++;
     delete this.box.dataset.refined;
-    this.queued = requestAnimationFrame(() => {
-      this.queued = 0;
+    if (this.queued) return;
+    this.queued = true;
+    clearTimeout(this.timer);
+    const show = () => {
+      if (this.refiner.busy()) {
+        this.timer = setTimeout(show, 4);
+        return;
+      }
+      this.queued = false;
       this.refiner.renderLive();
       this.box.dataset.drawn = String(this.drawn.size);
-      this.timer = setTimeout(() => {
-        this.started = performance.now();
-        this.refine();
-      }, STILL);
-    });
+      const { run } = this;
+      this.timer = setTimeout(() => void this.refine(run), STILL);
+    };
+    this.frame = requestAnimationFrame(show);
   }
 
-  private refine(): void {
-    const began = performance.now();
-    this.refiner.addFrame();
-    const { count } = this.refiner;
-    // the first few frames alone look patchy, so they are blended in
-    this.refiner.present(THREE.MathUtils.smoothstep(count, 4, 32));
-    this.queued = requestAnimationFrame(() => {
+  /** Stops as soon as anything else is drawn. */
+  private async refine(run: number): Promise<void> {
+    await this.refiner.finished();
+    const started = performance.now();
+    for (let slow = 0; run === this.run; ) {
+      const began = performance.now();
+      this.refiner.addFrame();
+      await this.refiner.finished();
+      if (run !== this.run) return;
       const took = performance.now() - began;
-      if (count >= FRAMES || performance.now() - this.started > PATIENCE) {
-        this.refiner.present(1);
-        this.queued = this.started = 0;
+      // the first frame also prepares things, so one slow frame proves nothing
+      slow = took > TOO_SLOW ? slow + 1 : 0;
+      const { count } = this.refiner;
+      const done = count >= FRAMES || performance.now() - started > PATIENCE;
+      if (slow < 3 || count > 32) {
+        // the first few frames alone look patchy, so they are blended in
+        this.refiner.present(done ? 1 : THREE.MathUtils.smoothstep(count, 4, 32));
+      }
+      if (done || slow >= 3) {
+        if (!done && count <= 32) this.refiner.present(0);
         if ([...this.drawn.values()].every((d) => isFine(d.top.material)) && isFine('floor')) this.box.dataset.refined = String(count);
         return;
       }
-      if (took < 60) this.refine();
       // leave a slow computer half its time for everything else
-      else this.timer = setTimeout(() => this.refine(), took);
-    });
+      await new Promise((next) => (took < 40 ? requestAnimationFrame(next) : setTimeout(next, took)));
+    }
   }
 
   private build(top: Top): Drawn {

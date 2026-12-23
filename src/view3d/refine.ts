@@ -72,6 +72,7 @@ function halton(i: number, base: number): number {
 /** Averages frames that each have their own light and sub-pixel offset. */
 export class Refiner {
   count = 0;
+  private fence: WebGLSync | null = null;
   private readonly live: THREE.WebGLRenderTarget;
   private readonly frame: THREE.WebGLRenderTarget;
   private sum: THREE.WebGLRenderTarget;
@@ -162,6 +163,7 @@ export class Refiner {
     renderer.setRenderTarget(this.next);
     this.quad.render(renderer);
     [this.sum, this.next] = [this.next, this.sum];
+    this.sent();
   }
 
   /** 0 shows the live frame, 1 the average. */
@@ -172,12 +174,28 @@ export class Refiner {
     this.quad.material = this.show;
     this.s.renderer.setRenderTarget(null);
     this.quad.render(this.s.renderer);
+    this.sent();
   }
 
-  /** Waits until the graphics card has really finished. */
-  finish(): void {
-    const pixel = this.sum.texture.type === THREE.FloatType ? new Float32Array(4) : new Uint16Array(4);
-    this.s.renderer.readRenderTargetPixels(this.sum, 0, 0, 1, 1, pixel);
+  /** Whether the graphics card is still drawing what it was last given. Sending it more would only make a queue. */
+  busy(): boolean {
+    if (!this.fence) return false;
+    const gl = this.s.renderer.getContext() as WebGL2RenderingContext;
+    if (gl.clientWaitSync(this.fence, 0, 0) === gl.TIMEOUT_EXPIRED) return true;
+    gl.deleteSync(this.fence);
+    this.fence = null;
+    return false;
+  }
+
+  async finished(): Promise<void> {
+    while (this.busy()) await new Promise((done) => setTimeout(done, 2));
+  }
+
+  private sent(): void {
+    const gl = this.s.renderer.getContext() as WebGL2RenderingContext;
+    if (this.fence) gl.deleteSync(this.fence);
+    this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
   }
 
   dispose(): void {

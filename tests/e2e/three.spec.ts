@@ -8,6 +8,9 @@ const pngSize = (file: string) => {
   return [b.readUInt32BE(16), b.readUInt32BE(20)];
 };
 
+// without a graphics card, as on the build machines, everything in 3D takes longer
+test.describe.configure({ timeout: 90_000 });
+
 test('see an L in 3D, pick an edge there, and save a picture', async ({ start, dir }) => {
   // a saved picture averages many frames, which is slow without a graphics card
   test.setTimeout(150_000);
@@ -45,7 +48,6 @@ test('see an L in 3D, pick an edge there, and save a picture', async ({ start, d
 });
 
 test('plan and 3D side by side follow the same model', async ({ start }) => {
-  test.setTimeout(90_000);
   const { page } = await start();
   await page.getByRole('button', { name: 'Both' }).click();
   await add(page, 'U-shape');
