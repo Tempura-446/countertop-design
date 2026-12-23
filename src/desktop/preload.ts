@@ -5,6 +5,7 @@ const api: DesktopApi = {
   open: () => ipcRenderer.invoke('open'),
   adoptOpened: () => ipcRenderer.invoke('adoptOpened'),
   save: (bytes, saveAs) => ipcRenderer.invoke('save', bytes, saveAs),
+  savePicture: (png) => ipcRenderer.invoke('savePicture', png),
   forgetFile: () => ipcRenderer.invoke('forgetFile'),
   setDirty: (dirty) => ipcRenderer.invoke('setDirty', dirty),
   askUnsaved: () => ipcRenderer.invoke('askUnsaved'),

@@ -46,9 +46,10 @@ function cloud(x: number, y: number, seed: number, octaves: number): number {
 
 /** 1 on a wandering line, falling to 0 beside it. Lines run diagonally across the slab. */
 function vein(x: number, y: number, seed: number, spacing: number, width: number, wander: number): number {
-  const wx = x + wander * cloud(x / 26, y / 26, seed, 4);
-  const wy = y + wander * cloud(x / 26, y / 26, seed + 50, 4);
-  const across = (wx * 0.5 + wy * 0.87) / spacing;
+  // broad bends plus a fine tremble; kept gentle enough that a line never folds back into a blot or a ring
+  const bend = wander * noise(x / 48, y / 48, seed) + wander * 0.3 * noise(x / 17, y / 17, seed + 50);
+  const tremble = 1.4 * noise(x / 4.5, y / 4.5, seed + 60) + 0.5 * noise(x / 1.7, y / 1.7, seed + 61);
+  const across = (x * 0.5 + y * 0.87 + bend + tremble) / spacing;
   const line = Math.abs(across - Math.round(across)) * spacing;
   const w = width * (0.35 + 1.1 * Math.max(0, 0.5 + cloud(x / 14, y / 14, seed + 90, 3)));
   return Math.exp(-((line / w) ** 2));
@@ -69,9 +70,9 @@ export const STONES: Record<string, Stone> = {
     name: 'White, bold veins',
     at: (x, y) => {
       const base = shade([242, 240, 235], 5 * cloud(x / 18, y / 18, 11, 4));
-      const wide = vein(x, y, 12, 31, 1.5, 30);
-      const halo = vein(x, y, 12, 31, 5, 30);
-      const thin = vein(x + 9, y, 15, 19, 0.35, 38);
+      const wide = vein(x, y, 12, 31, 1.6, 15);
+      const halo = vein(x, y, 12, 31, 5.5, 15);
+      const thin = vein(x * 0.4 + y, y * 0.5 - x, 15, 27, 0.4, 14);
       return mix(mix(mix(base, [205, 194, 174], halo * 0.35), [132, 130, 130], wide * 0.75), [150, 148, 146], thin * 0.45);
     },
   },
@@ -79,7 +80,7 @@ export const STONES: Record<string, Stone> = {
     name: 'White, soft veins',
     at: (x, y) => {
       const base = shade([228, 230, 231], 14 * cloud(x / 12, y / 12, 21, 5));
-      return mix(mix(base, [158, 164, 170], vein(x, y, 22, 11, 0.9, 26) * 0.5), [150, 156, 162], vein(x, y, 26, 7, 0.3, 22) * 0.35);
+      return mix(mix(base, [158, 164, 170], vein(x, y, 22, 13, 1.3, 12) * 0.5), [150, 156, 162], vein(x * 0.8 + y * 0.6, y * 0.8 - x * 0.6, 26, 9, 0.35, 10) * 0.35);
     },
   },
   cream: {
@@ -87,7 +88,7 @@ export const STONES: Record<string, Stone> = {
     at: (x, y) => {
       const flow = Math.sin((x * 0.35 + y * 0.94) / 5 + 7 * cloud(x / 34, y / 22, 31, 4));
       const base = mix([231, 220, 200], [204, 182, 150], 0.5 + 0.5 * flow);
-      return mix(shade(base, 9 * cloud(x / 3, y / 3, 35, 3)), [150, 120, 88], vein(x, y, 37, 24, 0.4, 24) * 0.45);
+      return mix(shade(base, 9 * cloud(x / 3, y / 3, 35, 3)), [150, 120, 88], vein(x, y, 37, 24, 0.4, 14) * 0.45);
     },
   },
   granite: {
@@ -111,7 +112,7 @@ export const STONES: Record<string, Stone> = {
     name: 'Charcoal, fine veins',
     at: (x, y) => {
       const base = shade([62, 68, 70], 12 * cloud(x / 9, y / 9, 61, 5));
-      return mix(base, [176, 182, 182], vein(x, y, 62, 27, 0.3, 34) * 0.7);
+      return mix(base, [176, 182, 182], vein(x, y, 62, 29, 0.32, 16) * 0.7);
     },
   },
   concrete: {

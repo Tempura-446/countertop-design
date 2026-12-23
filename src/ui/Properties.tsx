@@ -2,22 +2,14 @@ import { useEffect, useState } from 'react';
 import { BUILDS, buildsFor, PROFILES, profilesFor, THREE_CM, TWO_CM, type Build, type Edge, type EdgeKind } from '../geometry/edges';
 import { SHAPES, sideLengths } from '../geometry/outline';
 import { formatLength, type Unit } from '../geometry/units';
-import type { Top } from '../model/design';
+import type { Design, Top } from '../model/design';
+import { Choice } from './Choice';
 import { LengthField } from './LengthField';
+import { Materials } from './Materials';
 import { SectionView } from './SectionView';
 import { run, runApp, runOrTell, select } from './store';
 
 const KINDS: Record<EdgeKind, string> = { finished: 'Finished', wall: 'Against wall', appliance: 'Appliance' };
-
-function Choice<T extends string | number>(p: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div className="choice" role="group" aria-label={p.label}>
-      {p.options.map(([value, text]) => (
-        <button key={value} type="button" aria-pressed={value === p.value} onClick={() => p.onChange(value)}>{text}</button>
-      ))}
-    </div>
-  );
-}
 
 function NameField({ top }: { top: Top }) {
   const [draft, setDraft] = useState(top.name);
@@ -38,7 +30,8 @@ function NameField({ top }: { top: Top }) {
   );
 }
 
-export function Properties({ top, side, unit }: { top: Top; side: number | null; unit: Unit }) {
+export function Properties({ design, top, side }: { design: Design; top: Top; side: number | null }) {
+  const { unit } = design;
   const info = SHAPES[top.shape];
   const lengths = sideLengths(top.shape, top.dims);
   const edge = side === null ? null : top.edges[side]!;
@@ -62,7 +55,22 @@ export function Properties({ top, side, unit }: { top: Top; side: number | null;
           label="Thickness" value={top.thickness} options={[[TWO_CM, '2 cm'], [THREE_CM, '3 cm']]}
           onChange={(thickness) => runOrTell({ type: 'setThickness', id: top.id, thickness })}
         />
+        <div className="under">
+          <LengthField
+            key={`${top.id} height`} label="Height from floor" value={top.height} unit={unit}
+            onCommit={(height) => run({ type: 'setTop', id: top.id, change: { height } })}
+          />
+          <label className="check">
+            <input
+              type="checkbox" checked={top.cabinets}
+              onChange={(e) => runOrTell({ type: 'setTop', id: top.id, change: { cabinets: e.target.checked } })}
+            />
+            Show cabinets below
+          </label>
+        </div>
       </section>
+
+      <Materials key={top.id} design={design} top={top} />
 
       <section>
         <h2>Edges</h2>
@@ -111,6 +119,7 @@ function EdgeEditor({ top, side, edge, unit }: { top: Top; side: number; edge: E
             </select>
           </label>
           {edge.build === 'mitered' && <LengthField label="Apron height" value={edge.apron} unit={unit} onCommit={(apron) => change({ apron })} />}
+          <LengthField label="Overhang" value={edge.overhang} unit={unit} onCommit={(overhang) => change({ overhang })} />
           <div className="profiles" role="group" aria-label="Edge finish">
             {profilesFor(edge.build, top.thickness).map((p) => (
               <button key={p} type="button" aria-pressed={p === edge.profile} onClick={() => void change({ profile: p })}>

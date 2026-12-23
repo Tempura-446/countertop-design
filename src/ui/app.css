@@ -41,7 +41,14 @@ ul { list-style: none; padding: 0; }
 .key.built { height: 7px; border-bottom: 1px dashed var(--ink); }
 
 main { grid-area: plan; position: relative; background: #fff; }
-.plan { position: absolute; inset: 0; overflow: hidden; }
+.views { position: absolute; inset: 0; display: flex; }
+.plan, .three { position: relative; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.plan + .three { border-left: 1px solid var(--line); }
+.canvas { position: absolute; inset: 0; }
+.canvas canvas { display: block; }
+.looks { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.looks button { padding: 4px 9px; }
+.looks button:last-child { margin-left: auto; }
 .on-plan { position: absolute; transform: translate(-50%, -14px); z-index: 2; }
 .empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--soft); pointer-events: none; }
 .empty strong { font-size: 18px; font-weight: 600; color: var(--ink); }
@@ -66,6 +73,16 @@ section > .hint { padding: 0; }
 .length.floating .error { position: absolute; left: 50%; transform: translateX(-50%); width: 230px; margin-top: 4px; padding: 6px 8px; background: #fff; border: 1px solid var(--bad); border-radius: 4px; }
 .error { color: var(--bad); margin-bottom: 8px; }
 .row select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+
+.under { margin-top: 12px; }
+.check { display: flex; align-items: center; gap: 8px; }
+.swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.swatches button { padding: 2px; height: 40px; }
+.swatches button[aria-pressed="true"] { outline: 2px solid var(--pick); outline-offset: 0; }
+.swatches img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 2px; }
+.chosen { margin: 8px 0; font-weight: 600; }
+.unused { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: var(--soft); }
+section > .actions { margin-top: 8px; }
 
 .choice { display: flex; }
 .choice button { flex: 1; border-radius: 0; margin-left: -1px; white-space: nowrap; }

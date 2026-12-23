@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type MenuItemConstructorOptions } from 'electron';
 import { readFile, rm, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AppCommand, OpenResult, SaveResult } from './api';
 import { safeWrite } from './safeWrite';
 
@@ -85,6 +85,21 @@ ipcMain.handle('save', async (_event, bytes: Uint8Array, saveAs: boolean): Promi
   }
 });
 
+ipcMain.handle('savePicture', async (_event, png: Uint8Array): Promise<SaveResult> => {
+  const name = currentPath ? basename(currentPath, '.ctop') : 'Countertop';
+  const chosen = await dialog.showSaveDialog(win!, {
+    filters: [{ name: 'PNG picture', extensions: ['png'] }],
+    defaultPath: currentPath ? join(dirname(currentPath), `${name}.png`) : `${name}.png`,
+  });
+  if (chosen.canceled || !chosen.filePath) return { status: 'cancelled' };
+  try {
+    await safeWrite(chosen.filePath, png);
+    return { status: 'saved', name: basename(chosen.filePath) };
+  } catch (e) {
+    return { status: 'failed', message: reason(e) };
+  }
+});
+
 ipcMain.handle('setDirty', (_event, value: boolean) => {
   dirty = value;
 });
@@ -161,6 +176,8 @@ function createWindow(): void {
 // The program works offline, so Chromium has no reason to fetch anything.
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-background-networking');
+// 3D still works, slowly, on a PC without a usable graphics card. Only our own pages are ever loaded.
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -171,6 +188,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('window-all-closed', () => app.quit());
   void app.whenReady().then(() => {
+    session.defaultSession.setSpellCheckerLanguages([]);
     session.defaultSession.setSpellCheckerEnabled(false);
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
     Menu.setApplicationMenu(menu());

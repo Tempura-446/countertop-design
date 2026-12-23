@@ -61,12 +61,12 @@ export function PlanView({ design, topId, side, fit }: { design: Design; topId: 
   const showAll = () => {
     if (!ready || design.tops.length === 0) return;
     const b = bounds(design.tops.flatMap(worldOutline));
-    const pad = 100;
+    const pad = Math.min(100, size.w / 5);
     const k = Math.min((size.w - 2 * pad) / b.w, (size.h - 2 * pad) / b.h, 9 / INCH);
     setView({ k, x: size.w / 2 - (b.x + b.w / 2) * k, y: size.h / 2 - (b.y + b.h / 2) * k });
   };
-  // only when asked to fit, not on every edit
-  useEffect(showAll, [fit, ready]);
+  // when asked to fit or given a different space, not on every edit
+  useEffect(showAll, [fit, size.w, size.h]);
 
   // a top that was resized or turned past the edge of the plan is brought back into sight
   const picked = design.tops.find((t) => t.id === topId);

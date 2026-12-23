@@ -11,6 +11,7 @@ export interface DesktopApi {
   /** The file just read is good: from now on Save writes to it. */
   adoptOpened(): Promise<void>;
   save(bytes: Uint8Array, saveAs: boolean): Promise<SaveResult>;
+  savePicture(png: Uint8Array): Promise<SaveResult>;
   forgetFile(): Promise<void>;
   setDirty(dirty: boolean): Promise<void>;
   askUnsaved(): Promise<'save' | 'discard' | 'cancel'>;

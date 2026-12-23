@@ -23,11 +23,14 @@ export interface State {
   recovery: Design | null;
   /** Goes up whenever the plan should zoom to show everything. */
   fit: number;
+  view: View;
 }
+
+export type View = 'plan' | 'both' | '3d';
 
 const blank = emptyDesign();
 let state: State = {
-  history: start(blank), saved: blank, fileName: null, topId: null, side: null, message: null, recovery: null, fit: 0,
+  history: start(blank), saved: blank, fileName: null, topId: null, side: null, message: null, recovery: null, fit: 0, view: 'plan',
 };
 const listeners = new Set<() => void>();
 const RECOVERY_DELAY = 1500;
@@ -90,6 +93,7 @@ export function runOrTell(command: Command): void {
 }
 
 export const select = (topId: number | null, side: number | null = null): void => set({ topId, side });
+export const show = (view: View): void => set({ view });
 export const tell = (message: string | null): void => set({ message });
 
 /** Leaving a field commits it, so nothing half-typed is missed. */

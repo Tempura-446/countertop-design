@@ -5,8 +5,11 @@ import { makeTop } from '../model/design';
 import { totals } from '../model/totals';
 import type { AppCommand } from '../desktop/api';
 import { PlanView } from '../plan/PlanView';
+import { STONES } from '../view3d/stone';
+import { View3D } from '../view3d/View3D';
+import { Choice } from './Choice';
 import { Properties } from './Properties';
-import { answerRecovery, run, runApp, runOrTell, select, selectedTop, tell, useStore } from './store';
+import { answerRecovery, run, runApp, runOrTell, select, selectedTop, show, tell, useStore } from './store';
 
 function shortcut(e: KeyboardEvent): AppCommand | null {
   const field = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement;
@@ -69,10 +72,9 @@ export function App() {
         <span className="gap" />
         <button type="button" onClick={() => void runApp('fit')}>Fit</button>
         <span className="spring" />
-        <div className="choice" role="group" aria-label="Units">
-          <button type="button" aria-pressed={design.unit === 'in'} onClick={() => run({ type: 'setUnit', unit: 'in' })}>Inches</button>
-          <button type="button" aria-pressed={design.unit === 'mm'} onClick={() => run({ type: 'setUnit', unit: 'mm' })}>mm</button>
-        </div>
+        <Choice label="View" value={s.view} options={[['plan', 'Plan'], ['both', 'Both'], ['3d', '3D']]} onChange={show} />
+        <span className="spring" />
+        <Choice label="Units" value={design.unit} options={[['in', 'Inches'], ['mm', 'mm']]} onChange={(unit) => run({ type: 'setUnit', unit })} />
       </div>
 
       <aside className="catalog" aria-label="Catalog">
@@ -93,7 +95,10 @@ export function App() {
       </aside>
 
       <main>
-        <PlanView design={design} topId={s.topId} side={s.side} fit={s.fit} />
+        <div className="views">
+          {s.view !== '3d' && <PlanView design={design} topId={s.topId} side={s.side} fit={s.fit} />}
+          {s.view !== 'plan' && <View3D design={design} topId={s.topId} side={s.side} fit={s.fit} />}
+        </div>
         {design.tops.length === 0 && !s.recovery && (
           <div className="empty"><strong>Add a top to start</strong>Pick a shape on the left, then type its sizes.</div>
         )}
@@ -113,13 +118,24 @@ export function App() {
       </main>
 
       <aside className="properties" aria-label="Properties">
-        {top ? <Properties top={top} side={s.side} unit={design.unit} /> : (
+        {top ? <Properties design={design} top={top} side={s.side} /> : (
           <>
             <header className="top-head"><span>Whole design</span></header>
             <section>
               <h2>Finished edge</h2>
               {sum.byEdge.length === 0 && <p className="hint">Nothing yet.</p>}
               <dl>{sum.byEdge.map((g) => <div key={g.label}><dt>{g.label}</dt><dd>{formatFeet(g.length, design.unit)}</dd></div>)}</dl>
+            </section>
+            <section>
+              <h2>Material</h2>
+              <dl>
+                {[...sum.byMaterial].map(([key, a]) => (
+                  <div key={key}><dt>{STONES[key]?.name ?? design.materials.find((m) => m.key === key)?.name}</dt><dd>{formatArea(a, design.unit)}</dd></div>
+                ))}
+              </dl>
+              {design.materials.filter((m) => !sum.byMaterial.has(m.key)).map((m) => (
+                <div className="unused" key={m.key}>{m.name}<button type="button" onClick={() => runOrTell({ type: 'removeMaterial', key: m.key })}>Remove photo</button></div>
+              ))}
             </section>
             <p className="hint">Select a top to change its sizes and edges.</p>
           </>

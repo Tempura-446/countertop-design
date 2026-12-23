@@ -1,60 +1,7 @@
-import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { INCH, MM } from '../../src/geometry/units';
-import { decode } from '../../src/model/file';
-
-/** On Windows the launched process is only a helper, so ask the app itself which process it is. */
-const pidOf = (app: ElectronApplication) => app.evaluate(() => process.pid);
-const alive = (pid: number) => {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-};
-async function kill(pid: number): Promise<void> {
-  if (alive(pid)) process.kill(pid, 'SIGKILL');
-  await expect.poll(() => alive(pid)).toBe(false);
-}
-
-interface Fixtures {
-  dir: string;
-  start: () => Promise<{ app: ElectronApplication; page: Page }>;
-}
-
-const test = base.extend<Fixtures>({
-  dir: async ({}, use) => use(mkdtempSync(join(tmpdir(), 'ctop-'))),
-  start: async ({ dir }, use) => {
-    const running: number[] = [];
-    await use(async () => {
-      const app = await _electron.launch({ args: ['.', '--no-sandbox', `--user-data-dir=${join(dir, 'profile')}`] });
-      running.push(await pidOf(app));
-      const page = await app.firstWindow();
-      page.on('pageerror', (e) => { throw e; });
-      await page.getByRole('button', { name: 'Straight' }).waitFor();
-      return { app, page };
-    });
-    for (const pid of running) await kill(pid);
-  },
-});
-
-const answerDialogs = (app: ElectronApplication, file: string, button = 2) =>
-  app.evaluate(({ dialog }, { file, button }) => {
-    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as never;
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as never;
-    dialog.showMessageBox = (async () => ({ response: button })) as never;
-  }, { file, button });
-
-const size = (page: Page, label: string) => page.getByLabel(label, { exact: true });
-const type = async (page: Page, label: string, text: string) => {
-  await size(page, label).fill(text);
-  await size(page, label).press('Enter');
-};
-const add = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
-const totals = (page: Page) => page.getByLabel('Totals');
-const read = (file: string) => decode(new Uint8Array(readFileSync(file)));
+import { add, alive, answerDialogs, expect, kill, pidOf, read, size, test, totals, type } from './app';
 
 test('draw an L, laminate it, save and open it again', async ({ start, dir }) => {
   const file = join(dir, 'smith.ctop');

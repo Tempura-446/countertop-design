@@ -21,7 +21,8 @@ export type Command =
 
 export type Result = { ok: true; design: Design } | { ok: false; error: string };
 
-const GAP = 12 * INCH;
+/** Room for the sizes drawn between two tops. */
+const GAP = 36 * INCH;
 const MAX_POSITION = 100_000 * INCH;
 
 function nextName(tops: Top[]): string {
