@@ -27,19 +27,25 @@ export type Profile = keyof typeof PROFILES;
 
 export type EdgeKind = 'finished' | 'wall' | 'appliance';
 
-/** build, profile and apron only count while kind is 'finished'. */
+/** Everything but kind only counts while kind is 'finished'. */
 export interface Edge {
   kind: EdgeKind;
   build: Build;
   profile: Profile;
   /** Finished height of a mitered apron. */
   apron: number;
+  /** How far the stone reaches past the cabinet on this side. */
+  overhang: number;
 }
 
 export const TWO_CM = 20 * MM;
 export const THREE_CM = 30 * MM;
 export const DEFAULT_APRON = 2.5 * INCH;
 export const MAX_APRON = 48 * INCH;
+export const DEFAULT_OVERHANG = 1.5 * INCH;
+export const MAX_OVERHANG = 48 * INCH;
+/** Width of the strips glued under a laminated edge. */
+export const STRIP = 2 * INCH;
 const STEP_BACK = 0.375 * INCH;
 
 export function layers(build: Build): number {
@@ -130,11 +136,10 @@ export interface Section {
 export function edgeSection(edge: Edge, thickness: number): Section {
   const curve = profileCurve(edge, thickness);
   const height = edgeHeight(edge, thickness);
-  const strip = 2 * INCH;
   const width = 3.5 * INCH;
   const n = layers(edge.build);
   const slab = [{ x: width, y: thickness }, { x: width, y: 0 }];
-  const back = edge.build === 'mitered' ? thickness : strip;
+  const back = edge.build === 'mitered' ? thickness : STRIP;
   const outline =
     height > thickness ? [...curve, { x: back, y: height }, { x: back, y: thickness }, ...slab] : [...curve, ...slab];
 
@@ -142,7 +147,7 @@ export function edgeSection(edge: Edge, thickness: number): Section {
   for (let i = 1; i < n; i++) {
     const y = i * thickness;
     const face = Math.max(...crossings(curve, y));
-    glue.push([{ x: face, y }, { x: strip, y }]);
+    glue.push([{ x: face, y }, { x: STRIP, y }]);
   }
   if (edge.build === 'mitered' && height > thickness) {
     glue.push([cornerPoint(curve), { x: thickness, y: thickness }]);

@@ -84,7 +84,7 @@ Defaults are *(my call)*, based on common US practice, and are all editable in S
 **Units.** Inches with fractions to 1/16", or millimetres. Typing `25 1/2`, `25.5` or `2' 1 1/2` gives the same
 result. Lengths are stored as whole numbers of 1/10000 mm, which holds 1/16" exactly. Display rounds; exports do not.
 
-**Tops.** Default depth 25 1/2", front overhang 1 1/2", thickness 3 cm (2 cm available), height 36". Walls can be out of
+**Tops.** Default depth 25 1/2", overhang 1 1/2" (set per side, so an island can have a seating side), thickness 3 cm (2 cm available), height 36". Walls can be out of
 square: any corner angle can be typed.
 
 **Edges.** Each side is *finished*, *against wall* or *appliance*. Only finished sides take an edge. An edge is a
@@ -107,6 +107,10 @@ square: any corner angle can be typed.
 A finished side becomes *laminated, 2 layers* when a top is changed to 2 cm *(my call)*, and *single* when changed back
 to 3 cm. Dimensions are always to the outermost face. The properties panel shows a cross-section with the glue lines,
 and the totals include the length of laminated strip needed.
+
+**Materials.** Eight generic stones are built in. A photo can be added with its real width; its height follows from the
+photo's shape, so the pattern is never stretched. Each top has a material, a finish (polished or honed) and a pattern
+direction. The pattern runs over the edge and is never mirrored when a top is.
 
 **Cutouts.** Sinks (undermount, drop-in, farmhouse), cooktops and holes. Each has a size, corner radius, setback, and an
 optional make and model. Version 1 ships generic sizes and lets users save their own. Any cutout can be marked "cut

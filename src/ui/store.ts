@@ -66,13 +66,15 @@ function designChanged(): void {
   }
 }
 
+/** Photos never change once added, so their bytes are left out. */
+const fingerprint = (d: Design) => JSON.stringify(d, (key, value) => (key === 'photo' ? undefined : value));
+
 /** Runs a change. Returns what was wrong, or null. */
 export function run(command: Command): string | null {
   const r = apply(state.history.present, command);
   if (!r.ok) return r.error;
   const added = command.type === 'add' || command.type === 'duplicate';
-  const same = JSON.stringify(r.design) === JSON.stringify(state.history.present);
-  if (same) return null;
+  if (fingerprint(r.design) === fingerprint(state.history.present)) return null;
   set({
     history: push(state.history, r.design),
     message: null,

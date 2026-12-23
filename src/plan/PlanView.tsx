@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type Konva from 'konva';
 import { Group, Label, Layer, Line, Shape as KShape, Stage, Tag, Text } from 'react-konva';
-import type { Pt } from '../geometry/edges';
+import { STRIP, type Pt } from '../geometry/edges';
 import { bounds, dimLines, SHAPES, worldOutline, type DimLine } from '../geometry/outline';
 import { formatLength, INCH } from '../geometry/units';
 import type { Design, Top } from '../model/design';
@@ -15,7 +15,6 @@ const DIM_GAP = 30;
 /** Sizes are always written level, so beside a top they need more room. */
 const SIDE_GAP = 44;
 const SNAP_PX = 8;
-const STRIP = 2 * INCH;
 
 interface View {
   /** Pixels per unit of length. */

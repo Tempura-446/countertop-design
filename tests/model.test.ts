@@ -17,6 +17,7 @@ function run(design: Design, ...commands: Command[]): Design {
 }
 const withL = () => run(emptyDesign(), { type: 'add', shape: 'l' });
 const FRONT = 2;
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
 describe('commands', () => {
   test('a new L has standard sizes, walls behind and finished fronts', () => {
@@ -131,7 +132,7 @@ describe('files', () => {
     expect(() => decode(new Uint8Array())).toThrow(FileError);
     expect(() => decode(good.slice(0, good.length / 2))).toThrow(FileError);
     expect(() => decode(zipSync({ 'a.txt': strToU8('x') }))).toThrow(FileError);
-    expect(() => decode(zip({ format: 'ctop', version: 2, design: {} }))).toThrow(/newer version/);
+    expect(() => decode(zip({ format: 'ctop', version: 3, design: {} }))).toThrow(/newer version/);
   });
 
   test.each([
@@ -146,6 +147,59 @@ describe('files', () => {
   ])('a file with %s is refused', (_name, spoil) => {
     const d = structuredClone(withL());
     spoil(d.tops[0]);
-    expect(() => decode(zip({ format: 'ctop', version: 1, design: d }))).toThrow(FileError);
+    expect(() => decode(zip({ format: 'ctop', version: 2, design: d }))).toThrow(FileError);
+  });
+
+  test('a stage 1 file opens with the new settings filled in', () => {
+    const d = withL();
+    const old = {
+      unit: d.unit, nextId: d.nextId,
+      tops: d.tops.map(({ height, cabinets, material, finish, grain, edges, ...t }) => ({ ...t, edges: edges.map(({ overhang, ...e }) => e) })),
+    };
+    expect(decode(zip({ format: 'ctop', version: 1, design: old }))).toEqual(d);
+  });
+
+  test('photos travel with the design, and a file missing one is refused', () => {
+    let d = run(withL(), { type: 'addMaterial', name: 'Our slab', width: 120 * INCH, height: 60 * INCH, photo: JPEG });
+    const key = d.materials[0]!.key;
+    d = run(d, { type: 'setTop', id: d.tops[0]!.id, change: { material: key, finish: 'honed', grain: 90 } });
+    expect(decode(encode(d))).toEqual(d);
+    const { photo: _, ...bare } = d.materials[0]!;
+    expect(() => decode(zip({ format: 'ctop', version: 2, design: { ...d, materials: [bare] } }))).toThrow(FileError);
+    expect(() => decode(zip({ format: 'ctop', version: 2, design: { ...d, materials: [] } }))).toThrow(FileError);
+  });
+});
+
+describe('materials and position', () => {
+  test('new tops take the material of the last one, and start on cabinets at 36"', () => {
+    let d = withL();
+    expect(d.tops[0]).toMatchObject({ height: 36 * INCH, cabinets: true, material: 'white', finish: 'polished', grain: 0 });
+    expect(d.tops[0]!.edges.map((e) => e.overhang / INCH)).toEqual(Array(6).fill(1.5));
+    d = run(d, { type: 'setTop', id: d.tops[0]!.id, change: { material: 'black', finish: 'honed' } }, { type: 'add', shape: 'island' });
+    expect(d.tops[1]).toMatchObject({ material: 'black', finish: 'honed' });
+    d = run(d, { type: 'setTop', id: d.tops[1]!.id, change: { material: 'carrara' } }, { type: 'materialToAll', id: d.tops[1]!.id });
+    expect(d.tops.map((t) => t.material)).toEqual(['carrara', 'carrara']);
+  });
+
+  test('a photo in use cannot be removed, and unknown materials are refused', () => {
+    let d = run(withL(), { type: 'addMaterial', name: ' Slab ', width: 120 * INCH, height: 60 * INCH, photo: JPEG });
+    const { key } = d.materials[0]!;
+    const id = d.tops[0]!.id;
+    expect(d.materials[0]!.name).toBe('Slab');
+    d = run(d, { type: 'setTop', id, change: { material: key } });
+    expect(apply(d, { type: 'removeMaterial', key })).toMatchObject({ ok: false });
+    expect(apply(d, { type: 'setTop', id, change: { material: 'nope' } })).toMatchObject({ ok: false });
+    d = run(d, { type: 'setMaterial', key, width: 100 * INCH });
+    expect(d.materials[0]).toMatchObject({ width: 100 * INCH, height: 50 * INCH });
+    d = run(d, { type: 'setTop', id, change: { material: 'white' } }, { type: 'removeMaterial', key });
+    expect(d.materials).toEqual([]);
+  });
+
+  test('silly heights and overhangs are refused', () => {
+    const d = withL();
+    const id = d.tops[0]!.id;
+    expect(apply(d, { type: 'setTop', id, change: { height: INCH } }).ok).toBe(false);
+    expect(apply(d, { type: 'setEdge', id, side: 2, edge: { overhang: 60 * INCH } }).ok).toBe(false);
+    expect(apply(d, { type: 'setEdge', id, side: 2, edge: { overhang: 0 } }).ok).toBe(true);
   });
 });

@@ -5,6 +5,20 @@ import { join } from 'node:path';
 import { INCH, MM } from '../../src/geometry/units';
 import { decode } from '../../src/model/file';
 
+/** On Windows the launched process is only a helper, so ask the app itself which process it is. */
+const pidOf = (app: ElectronApplication) => app.evaluate(() => process.pid);
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+async function kill(pid: number): Promise<void> {
+  if (alive(pid)) process.kill(pid, 'SIGKILL');
+  await expect.poll(() => alive(pid)).toBe(false);
+}
+
 interface Fixtures {
   dir: string;
   start: () => Promise<{ app: ElectronApplication; page: Page }>;
@@ -13,16 +27,16 @@ interface Fixtures {
 const test = base.extend<Fixtures>({
   dir: async ({}, use) => use(mkdtempSync(join(tmpdir(), 'ctop-'))),
   start: async ({ dir }, use) => {
-    const running: ReturnType<ElectronApplication['process']>[] = [];
+    const running: number[] = [];
     await use(async () => {
       const app = await _electron.launch({ args: ['.', '--no-sandbox', `--user-data-dir=${join(dir, 'profile')}`] });
-      running.push(app.process());
+      running.push(await pidOf(app));
       const page = await app.firstWindow();
       page.on('pageerror', (e) => { throw e; });
       await page.getByRole('button', { name: 'Straight' }).waitFor();
       return { app, page };
     });
-    for (const child of running) child.kill('SIGKILL');
+    for (const pid of running) await kill(pid);
   },
 });
 
@@ -176,9 +190,7 @@ test('work survives a crash', async ({ start, dir }) => {
   const first = await start();
   await add(first.page, 'U-shape');
   await expect.poll(() => existsSync(copy)).toBe(true);
-  const gone = new Promise((done) => first.app.process().once('exit', done));
-  first.app.process().kill('SIGKILL');
-  await gone;
+  await kill(await pidOf(first.app));
 
   const { app, page } = await start();
   await page.getByRole('button', { name: 'Restore' }).click();
@@ -200,8 +212,8 @@ test('closing with unsaved work asks first', async ({ start, dir }) => {
   await expect(size(page, 'Length')).toBeVisible();
   expect(existsSync(file)).toBe(false);
   await answerDialogs(app, file, 0);
-  const gone = new Promise((done) => app.process().once('exit', done));
-  await close();
-  await gone;
+  const pid = await pidOf(app);
+  await close().catch(() => undefined);
+  await expect.poll(() => alive(pid)).toBe(false);
   expect(read(file).tops).toHaveLength(1);
 });

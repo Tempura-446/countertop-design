@@ -83,6 +83,17 @@ function placer(top: Placed): (p: Pt) => Pt {
   };
 }
 
+/** Where the unturned top's corner and its x and y directions end up on the plan. */
+export function placement(top: Placed): { origin: Pt; right: Pt; front: Pt } {
+  const at = placer(top);
+  const origin = at({ x: 0, y: 0 });
+  const way = (x: number, y: number) => {
+    const p = at({ x, y });
+    return { x: p.x - origin.x, y: p.y - origin.y };
+  };
+  return { origin, right: way(1, 0), front: way(0, 1) };
+}
+
 export function worldOutline(top: Placed): Pt[] {
   return localOutline(top.shape, top.dims).map(placer(top));
 }

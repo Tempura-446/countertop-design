@@ -49,7 +49,7 @@ describe('lengths', () => {
 });
 
 describe('edges', () => {
-  const edge = (e: Partial<Edge>): Edge => ({ kind: 'finished', build: 'single', profile: 'eased', apron: 2.5 * INCH, ...e });
+  const edge = (e: Partial<Edge>): Edge => ({ kind: 'finished', build: 'single', profile: 'eased', apron: 2.5 * INCH, overhang: 0, ...e });
 
   test('finished heights', () => {
     expect(edgeHeight(edge({}), TWO)).toBe(20 * MM);

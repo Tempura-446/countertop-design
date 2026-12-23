@@ -1,7 +1,7 @@
 import { buildsFor, layers, profilesFor, TWO_CM, type Edge } from '../geometry/edges';
 import { bounds, worldOutline, type Rotation, type Shape } from '../geometry/outline';
 import { INCH, type Unit } from '../geometry/units';
-import { checkTop, makeTop, MAX_TOPS, type Design, type Top } from './design';
+import { checkMaterial, checkTop, hasMaterial, makeTop, MAX_PHOTOS, MAX_TOPS, type Design, type PhotoMaterial, type Top } from './design';
 
 export type Command =
   | { type: 'add'; shape: Shape }
@@ -11,6 +11,11 @@ export type Command =
   | { type: 'setDim'; id: number; dim: string; value: number }
   | { type: 'setThickness'; id: number; thickness: number }
   | { type: 'setEdge'; id: number; side: number; edge: Partial<Edge> }
+  | { type: 'setTop'; id: number; change: Partial<Pick<Top, 'height' | 'cabinets' | 'material' | 'finish' | 'grain'>> }
+  | { type: 'materialToAll'; id: number }
+  | { type: 'addMaterial'; name: string; width: number; height: number; photo: Uint8Array }
+  | { type: 'setMaterial'; key: string; name?: string; width?: number }
+  | { type: 'removeMaterial'; key: string }
   | { type: 'edgeToAll'; id: number; side: number }
   | { type: 'setUnit'; unit: Unit };
 
@@ -74,8 +79,35 @@ function withEdge(top: Top, side: number, change: Partial<Edge>): Top {
   return { ...top, edges };
 }
 
+function applyMaterial(design: Design, c: Extract<Command, { type: 'addMaterial' | 'setMaterial' | 'removeMaterial' }>): Result {
+  const { materials } = design;
+  if (c.type === 'addMaterial') {
+    if (materials.length >= MAX_PHOTOS) return { ok: false, error: `A design can hold up to ${MAX_PHOTOS} photos.` };
+    const { width, height, photo } = c;
+    const m = { key: `photo-${design.nextId}`, name: c.name.trim().slice(0, 40), width, height, photo };
+    const error = checkMaterial(m);
+    return error ? { ok: false, error } : { ok: true, design: { ...design, nextId: design.nextId + 1, materials: [...materials, m] } };
+  }
+  const old = materials.find((m) => m.key === c.key);
+  if (!old) return { ok: false, error: 'That material is no longer in the design.' };
+  if (c.type === 'removeMaterial') {
+    const user = design.tops.find((t) => t.material === c.key);
+    if (user) return { ok: false, error: `Top ${user.name} still uses ${old.name}. Give it another material first.` };
+    return { ok: true, design: { ...design, materials: materials.filter((m) => m !== old) } };
+  }
+  const changed: PhotoMaterial = { ...old, name: (c.name ?? old.name).trim().slice(0, 40) };
+  if (c.width !== undefined) {
+    // the photo keeps its shape
+    changed.height = Math.round((old.height * c.width) / old.width);
+    changed.width = c.width;
+  }
+  const error = checkMaterial(changed);
+  return error ? { ok: false, error } : { ok: true, design: { ...design, materials: materials.map((m) => (m === old ? changed : m)) } };
+}
+
 export function apply(design: Design, c: Command): Result {
   if (c.type === 'setUnit') return { ok: true, design: { ...design, unit: c.unit } };
+  if (c.type === 'addMaterial' || c.type === 'setMaterial' || c.type === 'removeMaterial') return applyMaterial(design, c);
   const { tops, nextId } = design;
 
   const append = (top: Top): Result =>
@@ -85,13 +117,20 @@ export function apply(design: Design, c: Command): Result {
 
   if (c.type === 'add') {
     const at = freeSpot(tops);
-    return append(makeTop(c.shape, nextId, nextName(tops), at.x, at.y));
+    const last = tops.at(-1);
+    const top = makeTop(c.shape, nextId, nextName(tops), at.x, at.y);
+    return append(last ? { ...top, material: last.material, finish: last.finish } : top);
   }
 
   const top = tops.find((t) => t.id === c.id);
   if (!top) return { ok: false, error: 'That top is no longer in the design.' };
   if (c.type === 'delete') return { ok: true, design: { ...design, tops: tops.filter((t) => t !== top) } };
   if (c.type === 'duplicate') return append({ ...top, id: nextId, name: nextName(tops), ...freeSpot(tops) });
+
+  if (c.type === 'materialToAll') {
+    const { material, finish } = top;
+    return { ok: true, design: { ...design, tops: tops.map((t) => ({ ...t, material, finish })) } };
+  }
 
   let changed: Top;
   switch (c.type) {
@@ -117,6 +156,12 @@ export function apply(design: Design, c: Command): Result {
       break;
     case 'setDim':
       changed = { ...top, dims: { ...top.dims, [c.dim]: c.value } };
+      break;
+    case 'setTop':
+      if (c.change.material !== undefined && !hasMaterial(design.materials, c.change.material)) {
+        return { ok: false, error: 'That material is no longer in the design.' };
+      }
+      changed = { ...top, ...c.change };
       break;
     case 'setThickness':
       changed = withThickness(top, c.thickness);
