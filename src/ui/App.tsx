@@ -1,14 +1,17 @@
 import { useEffect } from 'react';
-import { bounds, SHAPES, worldOutline, type Shape } from '../geometry/outline';
+import { bounds, SHAPES, worldOutline } from '../geometry/outline';
 import { formatArea, formatFeet } from '../geometry/units';
-import { makeTop } from '../model/design';
+import { makeTop, type StartShape } from '../model/design';
 import { totals } from '../model/totals';
+import { warnings } from '../model/warnings';
 import type { AppCommand } from '../desktop/api';
 import { PlanView } from '../plan/PlanView';
 import { STONES } from '../view3d/stone';
 import { View3D } from '../view3d/View3D';
 import { Choice } from './Choice';
+import { CutoutCatalog } from './Cutouts';
 import { Properties } from './Properties';
+import { Warnings } from './Warnings';
 import { answerRecovery, run, runApp, runOrTell, select, selectedTop, show, tell, useStore } from './store';
 
 function shortcut(e: KeyboardEvent): AppCommand | null {
@@ -31,7 +34,9 @@ function shortcut(e: KeyboardEvent): AppCommand | null {
   return key === 'r' ? 'rotate' : key === 'm' ? 'mirror' : key === 'f' ? 'fit' : null;
 }
 
-function ShapeIcon({ shape }: { shape: Shape }) {
+const STARTS = (Object.keys(SHAPES) as (keyof typeof SHAPES)[]).filter((s): s is StartShape => s !== 'free');
+
+function ShapeIcon({ shape }: { shape: StartShape }) {
   const points = worldOutline(makeTop(shape, 0, '', 0, 0));
   const b = bounds(points);
   const k = 40 / Math.max(b.w, b.h);
@@ -47,6 +52,9 @@ export function App() {
   const design = s.history.present;
   const top = selectedTop(s);
   const sum = totals(design);
+  const advice = warnings(design).length;
+  const counts = new Map<string, number>();
+  for (const c of design.tops.flatMap((t) => t.cutouts)) counts.set(c.name, (counts.get(c.name) ?? 0) + 1);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,12 +87,13 @@ export function App() {
 
       <aside className="catalog" aria-label="Catalog">
         <h2>Add a top</h2>
-        {(Object.keys(SHAPES) as Shape[]).map((shape) => (
-          <button key={shape} type="button" onClick={() => runOrTell({ type: 'add', shape })}>
+        {STARTS.map((shape) => (
+          <button key={shape} className="shape" type="button" onClick={() => runOrTell({ type: 'add', shape })}>
             <ShapeIcon shape={shape} />
             {SHAPES[shape].name}
           </button>
         ))}
+        <CutoutCatalog design={design} top={top} side={s.side} />
         <h2>Sides</h2>
         <ul className="legend">
           <li><i className="key finished" />Finished</li>
@@ -96,8 +105,8 @@ export function App() {
 
       <main>
         <div className="views">
-          {s.view !== '3d' && <PlanView design={design} topId={s.topId} side={s.side} fit={s.fit} />}
-          {s.view !== 'plan' && <View3D design={design} topId={s.topId} side={s.side} fit={s.fit} />}
+          {s.view !== '3d' && <PlanView design={design} topId={s.topId} side={s.side} item={s.item} fit={s.fit} />}
+          {s.view !== 'plan' && <View3D design={design} topId={s.topId} side={s.side} item={s.item} fit={s.fit} />}
         </div>
         {design.tops.length === 0 && !s.recovery && (
           <div className="empty"><strong>Add a top to start</strong>Pick a shape on the left, then type its sizes.</div>
@@ -118,9 +127,10 @@ export function App() {
       </main>
 
       <aside className="properties" aria-label="Properties">
-        {top ? <Properties design={design} top={top} side={s.side} /> : (
+        {top ? <Properties design={design} top={top} side={s.side} item={s.item} /> : (
           <>
             <header className="top-head"><span>Whole design</span></header>
+            <Warnings design={design} />
             <section>
               <h2>Finished edge</h2>
               {sum.byEdge.length === 0 && <p className="hint">Nothing yet.</p>}
@@ -137,6 +147,12 @@ export function App() {
                 <div className="unused" key={m.key}>{m.name}<button type="button" onClick={() => runOrTell({ type: 'removeMaterial', key: m.key })}>Remove photo</button></div>
               ))}
             </section>
+            {counts.size > 0 && (
+              <section>
+                <h2>Cutouts</h2>
+                <dl>{[...counts].map(([name, n]) => <div key={name}><dt>{name}</dt><dd>{n}</dd></div>)}</dl>
+              </section>
+            )}
             <p className="hint">Select a top to change its sizes and edges.</p>
           </>
         )}
@@ -147,6 +163,9 @@ export function App() {
         <span>Finished edge <b>{formatFeet(sum.finished, design.unit)}</b></span>
         {sum.strip > 0 && <span>Laminated strip <b>{formatFeet(sum.strip, design.unit)}</b></span>}
         {sum.apron > 0 && <span>Mitered apron <b>{formatFeet(sum.apron, design.unit)}</b></span>}
+        {sum.waterfall > 0 && <span>Waterfall <b>{formatArea(sum.waterfall, design.unit)}</b></span>}
+        {sum.splash.length > 0 && <span>Backsplash <b>{formatArea(sum.splash.area, design.unit)}</b></span>}
+        {advice > 0 && <button type="button" onClick={() => select(null)}>{advice} to check</button>}
       </footer>
     </div>
   );

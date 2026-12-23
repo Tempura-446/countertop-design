@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 import { INCH, MM } from '../src/geometry/units';
+import { cutoutCenter } from '../src/geometry/cutouts';
+import { worldOutline } from '../src/geometry/outline';
+import { CATALOG } from '../src/model/catalog';
+import { warnings } from '../src/model/warnings';
 import { emptyDesign, type Design } from '../src/model/design';
 import { apply, type Command } from '../src/model/commands';
 import { push, redo, start, undo } from '../src/model/history';
@@ -132,7 +136,7 @@ describe('files', () => {
     expect(() => decode(new Uint8Array())).toThrow(FileError);
     expect(() => decode(good.slice(0, good.length / 2))).toThrow(FileError);
     expect(() => decode(zipSync({ 'a.txt': strToU8('x') }))).toThrow(FileError);
-    expect(() => decode(zip({ format: 'ctop', version: 3, design: {} }))).toThrow(/newer version/);
+    expect(() => decode(zip({ format: 'ctop', version: 4, design: {} }))).toThrow(/newer version/);
   });
 
   test.each([
@@ -147,16 +151,16 @@ describe('files', () => {
   ])('a file with %s is refused', (_name, spoil) => {
     const d = structuredClone(withL());
     spoil(d.tops[0]);
-    expect(() => decode(zip({ format: 'ctop', version: 2, design: d }))).toThrow(FileError);
+    expect(() => decode(zip({ format: 'ctop', version: 3, design: d }))).toThrow(FileError);
   });
 
   test('a stage 1 file opens with the new settings filled in', () => {
     const d = withL();
     const old = {
       unit: d.unit, nextId: d.nextId,
-      tops: d.tops.map(({ height, cabinets, material, finish, grain, edges, ...t }) => ({ ...t, edges: edges.map(({ overhang, ...e }) => e) })),
+      tops: d.tops.map(({ height, cabinets, material, finish, grain, edges, angles, radii, cutouts, seams, ...t }) => ({ ...t, edges: edges.map(({ overhang, splash, ...e }) => e) })),
     };
-    expect(decode(zip({ format: 'ctop', version: 1, design: old }))).toEqual(d);
+    expect(decode(zip({ format: 'ctop', version: 1, design: old }))).toEqual({ ...d, tops: d.tops.map((t) => ({ ...t, edges: t.edges.map((e) => ({ ...e, splash: 0 })) })) });
   });
 
   test('photos travel with the design, and a file missing one is refused', () => {
@@ -165,8 +169,8 @@ describe('files', () => {
     d = run(d, { type: 'setTop', id: d.tops[0]!.id, change: { material: key, finish: 'honed', grain: 90 } });
     expect(decode(encode(d))).toEqual(d);
     const { photo: _, ...bare } = d.materials[0]!;
-    expect(() => decode(zip({ format: 'ctop', version: 2, design: { ...d, materials: [bare] } }))).toThrow(FileError);
-    expect(() => decode(zip({ format: 'ctop', version: 2, design: { ...d, materials: [] } }))).toThrow(FileError);
+    expect(() => decode(zip({ format: 'ctop', version: 3, design: { ...d, materials: [bare] } }))).toThrow(FileError);
+    expect(() => decode(zip({ format: 'ctop', version: 3, design: { ...d, materials: [] } }))).toThrow(FileError);
   });
 });
 
@@ -201,5 +205,129 @@ describe('materials and position', () => {
     expect(apply(d, { type: 'setTop', id, change: { height: INCH } }).ok).toBe(false);
     expect(apply(d, { type: 'setEdge', id, side: 2, edge: { overhang: 60 * INCH } }).ok).toBe(false);
     expect(apply(d, { type: 'setEdge', id, side: 2, edge: { overhang: 0 } }).ok).toBe(true);
+  });
+});
+
+describe('stage 3', () => {
+  const sink = CATALOG[0]!.items[0]!;
+  const farm = CATALOG[0]!.items.find((i) => i.kind === 'farmhouse')!;
+  const faucet = CATALOG[2]!.items[0]!;
+  const one = (shape: 'straight' | 'l' | 'u' | 'island' = 'straight') => run(emptyDesign(), { type: 'add', shape });
+  const id = 1;
+
+  test('everything in the catalog fits on a standard top', () => {
+    for (const cutout of CATALOG.flatMap((g) => g.items)) {
+      for (const shape of ['straight', 'l', 'u', 'island'] as const) {
+        const d = run(one(shape), { type: 'addCutout', id, cutout });
+        expect(d.tops[0]!.cutouts).toHaveLength(1);
+        expect(decode(encode(d))).toEqual(d);
+      }
+    }
+  });
+
+  test('a sink goes in the middle of the front, and its faucet behind it', () => {
+    const d = run(one(), { type: 'addCutout', id, cutout: sink }, { type: 'addCutout', id, cutout: faucet });
+    const [s, f] = d.tops[0]!.cutouts;
+    expect(s).toMatchObject({ side: 2, along: 48 * INCH, setback: 3 * INCH });
+    expect(f).toMatchObject({ side: 2, along: 48 * INCH, setback: 23.25 * INCH });
+    expect(s!.id).not.toBe(f!.id);
+  });
+
+  test('a second sink finds free space, and a full top says so', () => {
+    let d = run(one(), { type: 'addCutout', id, cutout: sink }, { type: 'addCutout', id, cutout: sink });
+    expect(d.tops[0]!.cutouts[1]!.along).not.toBe(48 * INCH);
+    d = run(one(), { type: 'setDim', id, dim: 'length', value: 40 * INCH }, { type: 'addCutout', id, cutout: sink });
+    expect(apply(d, { type: 'addCutout', id, cutout: sink })).toMatchObject({ ok: false });
+  });
+
+  test('a change that would push a sink off the stone is refused', () => {
+    const d = run(one(), { type: 'addCutout', id, cutout: sink });
+    const item = d.tops[0]!.cutouts[0]!.id;
+    expect(apply(d, { type: 'setDim', id, dim: 'depth', value: 20 * INCH })).toEqual({ ok: false, error: 'Large single sink would run off the stone.' });
+    expect(apply(d, { type: 'setCutout', id, item, change: { along: 5 * INCH } }).ok).toBe(false);
+    expect(apply(d, { type: 'setCutout', id, item, change: { along: 20 * INCH } }).ok).toBe(true);
+    expect(run(d, { type: 'removeItem', id, item }).tops[0]!.cutouts).toEqual([]);
+  });
+
+  test('a farmhouse sink opens the front and needs it finished', () => {
+    const d = run(one(), { type: 'addCutout', id, cutout: farm });
+    expect(totals(d).finished).toBe((96 + 25.5 * 2 - 32.5) * INCH);
+    expect(apply(d, { type: 'setEdge', id, side: 2, edge: { kind: 'wall' } })).toMatchObject({ ok: false });
+  });
+
+  test('backsplash and waterfall are counted', () => {
+    const d = run(one(), { type: 'setEdge', id, side: 1, edge: { build: 'waterfall' } });
+    expect(totals(d).splash).toEqual({ length: 96 * INCH, area: 96 * 4 * INCH ** 2 });
+    expect(totals(d).waterfall).toBe(25.5 * 36 * INCH ** 2);
+  });
+
+  test('corners round only as far as the sides allow', () => {
+    const d = one('island');
+    expect(apply(d, { type: 'setRadius', id, corner: 1, value: 6 * INCH }).ok).toBe(true);
+    expect(apply(d, { type: 'setRadius', id, corner: 1, value: 40 * INCH }).ok).toBe(false);
+    // a corner at a wall is never rounded, so any stored radius is harmless
+    expect(run(one(), { type: 'setRadius', id, corner: 0, value: 6 * INCH }).tops[0]!.radii[0]).toBe(6 * INCH);
+  });
+
+  test('angles have limits', () => {
+    expect(apply(one('l'), { type: 'setAngle', id, angle: 'corner', value: 95.5 }).ok).toBe(true);
+    for (const value of [20, 170, NaN]) expect(apply(one('l'), { type: 'setAngle', id, angle: 'corner', value }).ok).toBe(false);
+  });
+
+  test('a free shape keeps its place while a corner moves, splits or goes', () => {
+    let d = run(one(), { type: 'move', id, x: 10 * INCH, y: 20 * INCH }, { type: 'rotate', id }, { type: 'addCutout', id, cutout: sink }, { type: 'addSeam', id, side: 0 });
+    const before = worldOutline(d.tops[0]!);
+    d = run(d, { type: 'toFree', id });
+    expect(worldOutline(d.tops[0]!)).toEqual(before);
+    d = run(d, { type: 'movePoint', id, point: 1, x: 110 * INCH, y: -6 * INCH });
+    const after = worldOutline(d.tops[0]!);
+    expect([after[0], after[2], after[3]]).toEqual([before[0], before[2], before[3]]);
+
+    const place = (x: Design) => cutoutCenter(x.tops[0]!, x.tops[0]!.cutouts[0]!).center;
+    const at = place(d);
+    d = run(d, { type: 'addPoint', id, side: 0 });
+    expect(d.tops[0]!.edges).toHaveLength(5);
+    expect(d.tops[0]!.cutouts[0]!.side).toBe(3);
+    expect(place(d)).toEqual(at);
+    expect(decode(encode(d))).toEqual(d);
+    expect(apply(d, { type: 'removePoint', id, point: 1 })).toMatchObject({ ok: false });
+    d = run(d, { type: 'removeItem', id, item: d.tops[0]!.seams[0]!.id }, { type: 'removePoint', id, point: 1 });
+    expect(d.tops[0]!.edges).toHaveLength(4);
+    expect(place(d)).toEqual(at);
+    expect(apply(d, { type: 'movePoint', id, point: 0, x: 500 * INCH, y: 500 * INCH }).ok).toBe(false);
+  });
+
+  test('side lengths of a free shape can be typed', () => {
+    const d = run(one(), { type: 'toFree', id }, { type: 'setSideLength', id, side: 0, value: 100 * INCH });
+    expect(d.tops[0]!.points![1]).toEqual({ x: 100 * INCH, y: 0 });
+    expect(apply(one(), { type: 'setSideLength', id, side: 0, value: 100 * INCH }).ok).toBe(false);
+  });
+
+  test('warnings', () => {
+    const text = (d: Design) => warnings(d).map((w) => w.text).join(' ');
+    let d = run(one(), { type: 'addCutout', id, cutout: sink });
+    expect(text(d)).toBe('');
+    d = run(d, { type: 'setCutout', id, item: d.tops[0]!.cutouts[0]!.id, change: { setback: INCH } });
+    expect(text(d)).toContain('less than 2" of stone');
+    const two = run(one(), { type: 'setDim', id, dim: 'length', value: 120 * INCH }, { type: 'addCutout', id, cutout: sink }, { type: 'addCutout', id, cutout: sink });
+    const [a, b] = two.tops[0]!.cutouts;
+    expect(Math.abs(a!.along - b!.along)).toBeGreaterThanOrEqual(36 * INCH);
+    expect(text(two)).toBe('');
+    expect(text(run(two, { type: 'setCutout', id, item: b!.id, change: { along: a!.along - 31 * INCH } }))).toContain('of stone between');
+    d = run(d, { type: 'addSeam', id, side: 0 });
+    expect(text(d)).toContain('less than 3" from large single sink');
+    d = run(d, { type: 'setEdge', id, side: 2, edge: { overhang: 12 * INCH } });
+    expect(text(d)).toContain('needs support');
+    d = run(one(), { type: 'setDim', id, dim: 'length', value: 140 * INCH });
+    expect(text(d)).toContain('Add a seam');
+    expect(text(run(d, { type: 'addSeam', id }))).toBe('');
+  });
+
+  test('a stage 2 file opens without gaining a backsplash', () => {
+    const d = one();
+    const old = { ...d, tops: d.tops.map(({ angles, radii, cutouts, seams, edges, ...t }) => ({ ...t, edges: edges.map(({ splash, ...e }) => e) })) };
+    const now = decode(zipSync({ 'design.json': strToU8(JSON.stringify({ format: 'ctop', version: 2, design: old })) }));
+    expect(now.tops[0]!.edges.every((e) => e.splash === 0)).toBe(true);
+    expect(now.tops[0]!.cutouts).toEqual([]);
   });
 });

@@ -136,3 +136,31 @@ export function paintStone(id: string, width: number, height: number): Uint8Clam
   }
   return px;
 }
+
+export const FLOOR_SIZE = 96;
+const PLANK = 6;
+
+/** Oak planks, square. */
+export function paintFloor(size: number): Uint8ClampedArray<ArrayBuffer> {
+  const px = new Uint8ClampedArray(size * size * 4);
+  for (let j = 0, k = 0; j < size; j++) {
+    const y = ((j + 0.5) * FLOOR_SIZE) / size;
+    const row = Math.floor(y / PLANK);
+    const inRow = y - row * PLANK;
+    for (let i = 0; i < size; i++, k += 4) {
+      const x = ((i + 0.5) * FLOOR_SIZE) / size;
+      const shifted = x + 60 * hash(row, 3, 81);
+      const plank = Math.floor(shifted / 60);
+      const along = shifted - plank * 60;
+      const tone = 13 * (hash(plank, row, 82) - 0.5);
+      const grain = 5 * noise(x / 14 + plank * 7, y * 1.3 + row * 13, 83) + 2.5 * noise(x / 6, y * 5, 84);
+      const gap = Math.min(inRow, PLANK - inRow, along, 60 - along) < 0.04 ? -30 : 0;
+      const by = tone + grain + gap;
+      px[k] = 196 + by;
+      px[k + 1] = 174 + by;
+      px[k + 2] = 146 + by * 0.9;
+      px[k + 3] = 255;
+    }
+  }
+  return px;
+}

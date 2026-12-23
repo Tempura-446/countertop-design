@@ -10,6 +10,7 @@ export const BUILDS = {
   laminated2: 'Laminated, 2 layers',
   laminated3: 'Laminated, 3 layers',
   mitered: 'Mitered apron',
+  waterfall: 'Waterfall to the floor',
 } as const;
 export type Build = keyof typeof BUILDS;
 
@@ -27,7 +28,7 @@ export type Profile = keyof typeof PROFILES;
 
 export type EdgeKind = 'finished' | 'wall' | 'appliance';
 
-/** Everything but kind only counts while kind is 'finished'. */
+/** Everything but kind and splash only counts while kind is 'finished'. */
 export interface Edge {
   kind: EdgeKind;
   build: Build;
@@ -36,6 +37,8 @@ export interface Edge {
   apron: number;
   /** How far the stone reaches past the cabinet on this side. */
   overhang: number;
+  /** Height of the backsplash; only counts while kind is 'wall'. 0 for none. */
+  splash: number;
 }
 
 export const TWO_CM = 20 * MM;
@@ -44,6 +47,8 @@ export const DEFAULT_APRON = 2.5 * INCH;
 export const MAX_APRON = 48 * INCH;
 export const DEFAULT_OVERHANG = 1.5 * INCH;
 export const MAX_OVERHANG = 48 * INCH;
+export const DEFAULT_SPLASH = 4 * INCH;
+export const MAX_SPLASH = 60 * INCH;
 /** Width of the strips glued under a laminated edge. */
 export const STRIP = 2 * INCH;
 const STEP_BACK = 0.375 * INCH;
@@ -53,12 +58,12 @@ export function layers(build: Build): number {
 }
 
 export function buildsFor(thickness: number): Build[] {
-  return thickness === TWO_CM ? ['single', 'laminated2', 'laminated3', 'mitered'] : ['single', 'mitered'];
+  return thickness === TWO_CM ? ['single', 'laminated2', 'laminated3', 'mitered', 'waterfall'] : ['single', 'mitered', 'waterfall'];
 }
 
 export function profilesFor(build: Build, thickness: number): Profile[] {
   const list: Profile[] = ['eased', 'pencil', 'bevel'];
-  if (build === 'mitered') return list;
+  if (build === 'mitered' || build === 'waterfall') return list;
   list.push('halfBullnose', 'fullBullnose');
   if (layers(build) > 1 || thickness >= THREE_CM) list.push('ogee', 'dupont');
   if (layers(build) > 1) list.push('stepped');
@@ -66,7 +71,7 @@ export function profilesFor(build: Build, thickness: number): Profile[] {
 }
 
 export function edgeHeight(edge: Edge, thickness: number): number {
-  return edge.build === 'mitered' ? edge.apron : thickness * layers(edge.build);
+  return edge.build === 'mitered' || edge.build === 'waterfall' ? edge.apron : thickness * layers(edge.build);
 }
 
 /** Points on a circle, angles in degrees with y pointing down. */
@@ -139,7 +144,8 @@ export function edgeSection(edge: Edge, thickness: number): Section {
   const width = 3.5 * INCH;
   const n = layers(edge.build);
   const slab = [{ x: width, y: thickness }, { x: width, y: 0 }];
-  const back = edge.build === 'mitered' ? thickness : STRIP;
+  const mitered = edge.build === 'mitered' || edge.build === 'waterfall';
+  const back = mitered ? thickness : STRIP;
   const outline =
     height > thickness ? [...curve, { x: back, y: height }, { x: back, y: thickness }, ...slab] : [...curve, ...slab];
 
@@ -149,7 +155,7 @@ export function edgeSection(edge: Edge, thickness: number): Section {
     const face = Math.max(...crossings(curve, y));
     glue.push([{ x: face, y }, { x: STRIP, y }]);
   }
-  if (edge.build === 'mitered' && height > thickness) {
+  if (mitered && height > thickness) {
     glue.push([cornerPoint(curve), { x: thickness, y: thickness }]);
   }
   return { outline, glue, width, height };

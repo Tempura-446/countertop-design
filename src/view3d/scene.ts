@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { Pt } from '../geometry/edges';
-import { localOutline, placement } from '../geometry/outline';
-import { insetOutline, topSolid } from '../geometry/solid';
+import { cutoutRing, seamLine, stoneOutline } from '../geometry/cutouts';
+import { insideOf, placement } from '../geometry/outline';
+import { roundedOutline, splashSolid, topSolid, type Solid } from '../geometry/solid';
 import { INCH } from '../geometry/units';
 import type { Design, Top } from '../model/design';
-import { photoTexture, stoneTexture } from './textures';
+import { furnish, makeLooks } from './furniture';
+import { FRAMES, lit, Refiner, skyLight, sunLight, type Stage } from './refine';
+import { FLOOR_SIZE } from './stone';
+import { floorTexture, isFine, photoTexture, stoneTexture } from './textures';
 
 export const LOOKS = {
   corner: { name: 'Corner', from: [0.75, 0.75, 1] },
@@ -17,16 +20,20 @@ export const LOOKS = {
 } as const;
 export type Look = keyof typeof LOOKS;
 
-const TOE_HEIGHT = 4;
-const TOE_DEPTH = 3 * INCH;
-const BACKGROUND = '#d3d8da';
+const BACKGROUND = '#dde1e2';
+/** How long the view must be still before the picture starts to refine. */
+const STILL = 220;
+/** A slow graphics card stops early with what it has. */
+const PATIENCE = 20_000;
 const PICK = '#0b6fb8';
 
 interface Drawn {
   top: Top;
   group: THREE.Group;
   stone: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
-  sideOf: number[];
+  splash: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+  sideOf: Map<THREE.Object3D, number[]>;
+  walls: THREE.Mesh | undefined;
 }
 
 /** Draws the design. It keeps no sizes: every change comes in through update(). */
@@ -35,20 +42,30 @@ export class Scene3D {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(35, 1, 1, 20_000);
   private readonly controls: OrbitControls;
-  private readonly sun = new THREE.DirectionalLight('#ffffff', 1.9);
+  private readonly sun = sunLight();
+  private readonly sky = skyLight();
+  private readonly ambient = { value: 1 };
+  private readonly looks = makeLooks(this.ambient);
+  private readonly floor: THREE.Mesh<THREE.CircleGeometry, THREE.MeshStandardMaterial>;
+  private readonly stage: Stage;
+  private readonly refiner: Refiner;
   private readonly drawn = new Map<number, Drawn>();
   private readonly materials = new Map<string, THREE.MeshPhysicalMaterial>();
   private readonly marks = new THREE.Group();
-  private readonly cabinet = new THREE.MeshStandardMaterial({ color: '#8d9a94', roughness: 0.7 });
-  private readonly toe = new THREE.MeshStandardMaterial({ color: '#4c5552', roughness: 0.9 });
   private readonly environment: THREE.WebGLRenderTarget;
   private look: Look = 'corner';
+  private showWalls = true;
   private queued = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private started = 0;
+  private gone = false;
+  /** While a picture is being made, changes wait here. */
+  private waiting: (() => void)[] | null = null;
   private press: { x: number; y: number } | null = null;
 
   /** Throws when the computer cannot show 3D. */
-  constructor(private readonly box: HTMLElement, private readonly onPick: (top: number | null, side: number | null) => void) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+  constructor(private readonly box: HTMLElement, private readonly onPick: (top: number | null, side: number | null, item: number | null) => void) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: false });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -67,10 +84,19 @@ export class Scene3D {
     this.sun.shadow.normalBias = 0.3;
     this.sun.shadow.radius = 4;
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(40_000, 40_000), new THREE.ShadowMaterial({ opacity: 0.22 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor, this.sun, this.sun.target, this.marks);
+    this.sky.castShadow = true;
+    this.sky.shadow.mapSize.set(1024, 1024);
+    this.sky.shadow.normalBias = 0.5;
+    this.sky.shadow.radius = 2;
+
+    this.floor = new THREE.Mesh(new THREE.CircleGeometry(1, 72), lit(new THREE.MeshStandardMaterial({
+      map: floorTexture(() => this.draw()), alphaMap: fade(), transparent: true, depthWrite: false, roughness: 0.6,
+    }), this.ambient));
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.receiveShadow = true;
+    this.scene.add(this.floor, this.sun, this.sun.target, this.sky, this.sky.target, this.marks);
+    this.stage = { renderer: this.renderer, scene: this.scene, camera: this.camera, sun: this.sun, sky: this.sky, ambient: this.ambient };
+    this.refiner = new Refiner(this.stage);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.maxPolarAngle = Math.PI * 0.495;
@@ -89,14 +115,25 @@ export class Scene3D {
   }
 
   resize(width: number, height: number): void {
+    if (this.wait(() => this.resize(width, height))) return;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    const px = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.refiner.resize(px.x, px.y);
     this.draw();
   }
 
-  update(design: Design, topId: number | null, side: number | null): void {
+  setWalls(show: boolean): void {
+    if (this.wait(() => this.setWalls(show))) return;
+    this.showWalls = show;
+    for (const d of this.drawn.values()) if (d.walls) d.walls.visible = show;
+    this.draw();
+  }
+
+  update(design: Design, topId: number | null, side: number | null, item: number | null): void {
+    if (this.wait(() => this.update(design, topId, side, item))) return;
     for (const [id, d] of this.drawn) {
       // tops are never changed in place, so the same object means the same shape
       if (design.tops.includes(d.top)) continue;
@@ -114,7 +151,7 @@ export class Scene3D {
       }
       const { key, material } = this.material(design, top);
       inUse.add(key);
-      d.stone.material = material;
+      d.stone.material = d.splash.material = material;
     }
     for (const [key, m] of this.materials) {
       if (inUse.has(key)) continue;
@@ -122,12 +159,13 @@ export class Scene3D {
       m.dispose();
       this.materials.delete(key);
     }
-    this.mark(topId === null ? undefined : this.drawn.get(topId), side);
+    this.mark(topId === null ? undefined : this.drawn.get(topId), side, item);
     this.aimSun();
     this.draw();
   }
 
   lookFrom(look: Look = this.look): void {
+    if (this.wait(() => this.lookFrom(look))) return;
     this.look = look;
     const box = this.extent();
     if (box.isEmpty()) return;
@@ -151,26 +189,57 @@ export class Scene3D {
     this.draw();
   }
 
-  /** A clean picture, without the selection marks. */
+  /** A clean, fully refined picture, without the selection marks. */
   async picture(): Promise<Uint8Array> {
     const size = this.renderer.getSize(new THREE.Vector2());
     const width = 2400;
     const height = Math.round((width * size.y) / size.x);
+    this.pause();
+    this.waiting = [];
+    this.controls.enabled = false;
     this.marks.visible = false;
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
-    this.renderer.render(this.scene, this.camera);
-    const blob = new Promise<Blob | null>((done) => this.renderer.domElement.toBlob(done, 'image/png'));
-    this.marks.visible = true;
-    this.resize(size.x, size.y);
-    const image = await blob;
-    if (!image) throw new Error('The picture could not be made.');
-    return new Uint8Array(await image.arrayBuffer());
+    const refiner = new Refiner(this.stage, width, height);
+    try {
+      const end = performance.now() + PATIENCE;
+      while (refiner.count < FRAMES && (refiner.count < 12 || performance.now() < end)) {
+        refiner.addFrame();
+        refiner.finish();
+        await new Promise((done) => setTimeout(done));
+        if (this.gone) throw new Error('The 3D view was closed.');
+      }
+      const ratio = this.renderer.getPixelRatio();
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(width, height, false);
+      refiner.present(1);
+      const blob = new Promise<Blob | null>((done) => this.renderer.domElement.toBlob(done, 'image/png'));
+      this.renderer.setPixelRatio(ratio);
+      this.renderer.setSize(size.x, size.y);
+      this.refiner.renderLive();
+      const image = await blob;
+      if (!image) throw new Error('The picture could not be made.');
+      return new Uint8Array(await image.arrayBuffer());
+    } finally {
+      refiner.dispose();
+      const later = this.waiting ?? [];
+      this.waiting = null;
+      this.controls.enabled = true;
+      this.marks.visible = true;
+      if (!this.gone) {
+        later.forEach((run) => run());
+        this.draw();
+      }
+    }
   }
 
   dispose(): void {
-    cancelAnimationFrame(this.queued);
+    this.gone = true;
+    this.pause();
     this.controls.dispose();
+    this.refiner.dispose();
+    this.floor.material.map?.dispose();
+    this.floor.material.alphaMap?.dispose();
+    this.floor.material.dispose();
+    Object.values(this.looks).forEach((m) => m.dispose());
     this.scene.traverse((o) => {
       if (o instanceof THREE.Mesh || o instanceof THREE.Line) o.geometry.dispose();
     });
@@ -184,12 +253,54 @@ export class Scene3D {
     this.renderer.domElement.remove();
   }
 
+  /** Puts a change off while a picture is being made. */
+  private wait(run: () => void): boolean {
+    this.waiting?.push(run);
+    return this.waiting !== null;
+  }
+
+  private pause(): void {
+    cancelAnimationFrame(this.queued);
+    clearTimeout(this.timer);
+    this.queued = 0;
+  }
+
+  /** Something changed: show it at once, then refine it once things are still. */
   private draw(): void {
-    if (this.queued) return;
+    if (this.waiting || this.gone) return;
+    clearTimeout(this.timer);
+    if (this.started) cancelAnimationFrame(this.queued);
+    else if (this.queued) return;
+    this.started = 0;
+    delete this.box.dataset.refined;
     this.queued = requestAnimationFrame(() => {
       this.queued = 0;
-      this.renderer.render(this.scene, this.camera);
+      this.refiner.renderLive();
       this.box.dataset.drawn = String(this.drawn.size);
+      this.timer = setTimeout(() => {
+        this.started = performance.now();
+        this.refine();
+      }, STILL);
+    });
+  }
+
+  private refine(): void {
+    const began = performance.now();
+    this.refiner.addFrame();
+    const { count } = this.refiner;
+    // the first few frames alone look patchy, so they are blended in
+    this.refiner.present(THREE.MathUtils.smoothstep(count, 4, 32));
+    this.queued = requestAnimationFrame(() => {
+      const took = performance.now() - began;
+      if (count >= FRAMES || performance.now() - this.started > PATIENCE) {
+        this.refiner.present(1);
+        this.queued = this.started = 0;
+        if ([...this.drawn.values()].every((d) => isFine(d.top.material)) && isFine('floor')) this.box.dataset.refined = String(count);
+        return;
+      }
+      if (took < 60) this.refine();
+      // leave a slow computer half its time for everything else
+      else this.timer = setTimeout(() => this.refine(), took);
     });
   }
 
@@ -201,8 +312,19 @@ export class Scene3D {
       new THREE.Vector3(at.right.x, 0, at.right.y), new THREE.Vector3(0, 1, 0), new THREE.Vector3(at.front.x, 0, at.front.y),
     );
     group.matrix.setPosition(at.origin.x / INCH, top.height / INCH, at.origin.y / INCH);
-
     const solid = topSolid(top);
+    const standing = splashSolid(top);
+    const stone = this.stoneMesh(top, solid);
+    const splash = this.stoneMesh(top, standing);
+    const around = furnish(top, this.looks);
+    group.add(stone, splash, ...around);
+    group.traverse((o) => (o.userData.top = top.id));
+    const walls = around.find((m) => m.material === this.looks.wall);
+    if (walls) walls.visible = this.showWalls;
+    return { top, group, stone, splash, walls, sideOf: new Map([[stone, solid.sideOf], [splash, standing.sideOf]]) };
+  }
+
+  private stoneMesh(top: Top, solid: Solid): THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial> {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(solid.positions, 3));
     geometry.setAttribute('normal', new THREE.Float32BufferAttribute(solid.normals, 3));
@@ -216,34 +338,9 @@ export class Scene3D {
     }
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geometry.setIndex(solid.indices);
-    const stone = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial());
-    stone.castShadow = stone.receiveShadow = true;
-    group.add(stone);
-    if (top.cabinets) this.addCabinets(group, top);
-    group.traverse((o) => (o.userData.top = top.id));
-    return { top, group, stone, sideOf: solid.sideOf };
-  }
-
-  private addCabinets(group: THREE.Group, top: Top): void {
-    const outline = localOutline(top.shape, top.dims);
-    const setBack = (more: number) => insetOutline(outline, top.edges.map((e) => (e.kind === 'finished' ? e.overhang + more : 0)));
-    const block = (points: Pt[], from: number, to: number, material: THREE.Material) => {
-      const shape = new THREE.Shape(points.map((p) => new THREE.Vector2(p.x / INCH, p.y / INCH)));
-      const geometry = new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false });
-      geometry.rotateX(Math.PI / 2);
-      geometry.translate(0, -from, 0);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = mesh.receiveShadow = true;
-      group.add(mesh);
-    };
-    const floor = top.height / INCH;
-    const under = top.thickness / INCH;
-    const box = setBack(0);
-    const kick = setBack(TOE_DEPTH);
-    // a ledge too narrow for a cabinet simply has none
-    if (!box || floor - under <= TOE_HEIGHT + 1) return;
-    block(box, under, kick ? floor - TOE_HEIGHT : floor, this.cabinet);
-    if (kick) block(kick, floor - TOE_HEIGHT, floor, this.toe);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial());
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
   }
 
   private material(design: Design, top: Top): { key: string; material: THREE.MeshPhysicalMaterial } {
@@ -252,18 +349,18 @@ export class Scene3D {
     let material = this.materials.get(key);
     if (!material) {
       const polished = top.finish === 'polished';
-      material = new THREE.MeshPhysicalMaterial({
-        map: photo ? photoTexture(photo, INCH, () => this.draw()) : stoneTexture(top.material),
+      material = lit(new THREE.MeshPhysicalMaterial({
+        map: photo ? photoTexture(photo, INCH, () => this.draw()) : stoneTexture(top.material, () => this.draw()),
         roughness: polished ? 0.16 : 0.62,
         clearcoat: polished ? 0.35 : 0,
         clearcoatRoughness: 0.08,
-      });
+      }), this.ambient);
       this.materials.set(key, material);
     }
     return { key, material };
   }
 
-  private mark(d: Drawn | undefined, side: number | null): void {
+  private mark(d: Drawn | undefined, side: number | null, item: number | null): void {
     for (const o of [...this.marks.children]) {
       this.marks.remove(o);
       if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
@@ -272,15 +369,23 @@ export class Scene3D {
       }
     }
     if (!d) return;
-    const outline = localOutline(d.top.shape, d.top.dims).map((p) => new THREE.Vector3(p.x / INCH, 0.06, p.y / INCH));
-    const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outline), new THREE.LineBasicMaterial({ color: PICK }));
-    this.marks.add(line);
-    if (side !== null) {
-      const from = d.stone.geometry.index!.array;
+    const loop = (ring: { x: number; y: number }[], y: number) => {
+      const points = ring.map((p) => new THREE.Vector3(p.x / INCH, y, p.y / INCH));
+      this.marks.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: PICK })));
+    };
+    const cut = stoneOutline(d.top);
+    loop(roundedOutline(cut.points, cut.radii).ring, 0.06);
+    const cutout = d.top.cutouts.find((c) => c.id === item);
+    const seam = d.top.seams.find((s) => s.id === item);
+    if (cutout) [0.9, 1, 1.1].forEach((grow) => loop(cutoutRing(d.top, cutout, grow * INCH), 0.32));
+    if (seam) loop(seamLine(d.top, seam), 0.08);
+    if (side !== null) for (const [mesh, sideOf] of d.sideOf) {
+      const shape = (mesh as Drawn['stone']).geometry;
+      const from = shape.index!.array;
       const picked: number[] = [];
-      d.sideOf.forEach((s, i) => s === side && picked.push(from[3 * i]!, from[3 * i + 1]!, from[3 * i + 2]!));
+      sideOf.forEach((s, i) => s === side && picked.push(from[3 * i]!, from[3 * i + 1]!, from[3 * i + 2]!));
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', d.stone.geometry.getAttribute('position').clone());
+      geometry.setAttribute('position', shape.getAttribute('position').clone());
       geometry.setIndex(picked);
       this.marks.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
         color: PICK, transparent: true, opacity: 0.45, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
@@ -296,7 +401,9 @@ export class Scene3D {
     const box = new THREE.Box3();
     for (const d of this.drawn.values()) {
       d.group.updateMatrixWorld(true);
-      box.expandByObject(d.group);
+      box.expandByObject(d.stone);
+      if (d.splash.geometry.index!.count) box.expandByObject(d.splash);
+      if (d.top.cabinets) box.min.y = 0;
     }
     return box;
   }
@@ -310,16 +417,43 @@ export class Scene3D {
     this.sun.position.copy(middle).add(new THREE.Vector3(0.45, 1.25, 0.8).normalize().multiplyScalar(r * 2));
     Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: r * 4 });
     this.sun.shadow.camera.updateProjectionMatrix();
+    this.sky.target.position.copy(middle);
+    this.sky.position.copy(this.sun.position);
+    Object.assign(this.sky.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: r * 4 });
+    this.sky.shadow.camera.updateProjectionMatrix();
+    const wide = Math.max(200, r * 2.6);
+    this.floor.position.set(middle.x, 0, middle.z);
+    this.floor.scale.setScalar(wide);
+    this.floor.material.map!.repeat.set((2 * wide) / FLOOR_SIZE, (2 * wide) / FLOOR_SIZE);
   }
 
   private pick(e: PointerEvent): void {
     const b = this.renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((e.clientX - b.left) / b.width) * 2 - 1, 1 - ((e.clientY - b.top) / b.height) * 2), this.camera);
-    const hit = ray.intersectObjects([...this.drawn.values()].map((d) => d.group))[0];
+    const solid = [...this.drawn.values()].flatMap((d) => d.group.children.filter((o) => o !== d.walls));
+    const hit = ray.intersectObjects(solid, false)[0];
     const d = hit && this.drawn.get(hit.object.userData.top as number);
-    if (!hit || !d) return this.onPick(null, null);
-    const side = hit.object === d.stone ? d.sideOf[hit.faceIndex!]! : -1;
-    this.onPick(d.top.id, side < 0 ? null : side);
+    if (!hit || !d) return this.onPick(null, null, null);
+    // anything seen inside or on an opening belongs to that cutout
+    const p = hit.point.clone().applyMatrix4(d.group.matrix.clone().invert());
+    const at = { x: p.x * INCH, y: p.z * INCH };
+    const cutout = d.sideOf.has(hit.object) || p.y > -14 ? d.top.cutouts.find((c) => insideOf(at, cutoutRing(d.top, c, INCH / 2))) : undefined;
+    if (cutout) return this.onPick(d.top.id, null, cutout.id);
+    const side = d.sideOf.get(hit.object)?.[hit.faceIndex!] ?? -1;
+    this.onPick(d.top.id, side < 0 ? null : side, null);
   }
+}
+
+/** Fades the floor into the background, so it has no edge. */
+function fade(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d')!;
+  const g = x.createRadialGradient(128, 128, 40, 128, 128, 127);
+  g.addColorStop(0, '#fff');
+  g.addColorStop(1, '#000');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
 }

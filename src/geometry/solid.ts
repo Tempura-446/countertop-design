@@ -1,9 +1,10 @@
+import earcut from 'earcut';
+import { cutoutRing, splashBlocks, stoneOutline, type RingPoint, type Stone } from './cutouts';
 import { layers, profileCurve, STRIP, type Edge, type Pt } from './edges';
-import { localOutline, type Dims, type Shape } from './outline';
 import { INCH } from './units';
 
 /**
- * A top as triangles, in inches: x along the back, z towards the front, y up,
+ * Stone as triangles, in inches: x along the back, z towards the front, y up,
  * with the top surface at y = 0.
  */
 export interface Solid {
@@ -14,13 +15,6 @@ export interface Solid {
   indices: number[];
   /** Which side each triangle belongs to, or -1. */
   sideOf: number[];
-}
-
-interface Shaped {
-  shape: Shape;
-  dims: Dims;
-  thickness: number;
-  edges: Edge[];
 }
 
 /** Pulls each side of a clockwise outline in by its own amount. Null when nothing is left. */
@@ -46,7 +40,7 @@ function inwardNormals(points: Pt[]): Pt[] {
 }
 
 /** Where two sides meet after moving in by xa and xb, at any corner angle. */
-function corner(c: Pt, a: Pt, xa: number, b: Pt, xb: number): Pt {
+export function corner(c: Pt, a: Pt, xa: number, b: Pt, xb: number): Pt {
   const cos = a.x * b.x + a.y * b.y;
   const s = 1 - cos * cos;
   if (s < 1e-9) return { x: c.x + a.x * xa, y: c.y + a.y * xa };
@@ -54,6 +48,50 @@ function corner(c: Pt, a: Pt, xa: number, b: Pt, xb: number): Pt {
   const kb = (xb - xa * cos) / s;
   return { x: c.x + a.x * ka + b.x * kb || 0, y: c.y + a.y * ka + b.y * kb || 0 };
 }
+
+/** A point on the face, with the direction into the stone there. */
+interface Face extends Pt {
+  m: Pt;
+}
+
+/** Steps in a rounded corner; even, so it can be shared out between its two sides. */
+const ARC = 12;
+
+/**
+ * A rounded corner after both sides moved in. The number of points never
+ * changes, so a radius smaller than the profile simply closes to a point.
+ */
+function arc(c: Pt, a: Pt, xa: number, b: Pt, xb: number, radius: number): Face[] {
+  const at = corner(c, a, xa, b, xb);
+  const turn = Math.atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
+  const outside = turn > 0;
+  const r = Math.max(0, outside ? radius - (xa + xb) / 2 : radius + (xa + xb) / 2);
+  const way = outside ? 1 : -1;
+  const t = r * Math.tan(Math.abs(turn) / 2);
+  // the side before runs along (a.y, -a.x)
+  const center = { x: at.x - a.y * t + way * a.x * r, y: at.y + a.x * t + way * a.y * r };
+  const from = Math.atan2(a.y, a.x);
+  return Array.from({ length: ARC + 1 }, (_, i) => {
+    const angle = from + (turn * i) / ARC;
+    const m = i === 0 ? a : i === ARC ? b : { x: Math.cos(angle), y: Math.sin(angle) };
+    return { x: center.x - way * m.x * r, y: center.y - way * m.y * r, m };
+  });
+}
+
+/** The outline with its corners rounded, for drawing. In the same unit as the points. */
+export function roundedOutline(points: Pt[], radii: number[]): { ring: Pt[]; sides: Pt[][] } {
+  const n = points.length;
+  const inward = inwardNormals(points);
+  const corners = points.map((c, i): Pt[] =>
+    radii[i]! > 0 ? arc(c, inward[(i + n - 1) % n]!, 0, inward[i]!, 0, radii[i]!) : [c]);
+  return {
+    ring: corners.flat(),
+    sides: corners.map((c, i) => [...lastHalf(c), ...firstHalf(corners[(i + 1) % n]!)]),
+  };
+}
+
+const lastHalf = <T>(c: T[]): T[] => c.slice((c.length - 1) / 2);
+const firstHalf = <T>(c: T[]): T[] => c.slice(0, (c.length - 1) / 2 + 1);
 
 interface Level {
   y: number;
@@ -66,6 +104,8 @@ interface Side {
   height: number;
   /** Depth of the strip or apron hanging below the slab. */
   back: number;
+  /** Which side of the top it belongs to, or -1. */
+  tag: number;
   /** Per level: distance in from the face, and distance travelled down the face. */
   x: number[];
   travel: number[];
@@ -73,17 +113,23 @@ interface Side {
   smooth: [Pt, Pt][];
 }
 
-export function topSolid(top: Shaped): Solid {
-  const outline = localOutline(top.shape, top.dims).map((p) => ({ x: p.x / INCH, y: p.y / INCH }));
+/** A waterfall end is a mitered apron that reaches the floor. */
+export const asBuilt = (e: Edge, height: number): Edge => (e.build === 'waterfall' ? { ...e, build: 'mitered', apron: height } : e);
+
+export function topSolid(top: Stone): Solid {
+  const cut = stoneOutline(top);
+  const outline = cut.points.map((p) => ({ x: p.x / INCH, y: p.y / INCH }));
+  const radii = cut.radii.map((r) => r / INCH);
+  const edges = cut.edges.map((e) => asBuilt(e, top.height));
   const n = outline.length;
   const t = top.thickness / INCH;
-  const normals = inwardNormals(outline);
+  const inward = inwardNormals(outline);
 
-  const curves = top.edges.map((e): Pt[] =>
+  const curves = edges.map((e): Pt[] =>
     e.kind === 'finished'
       ? profileCurve(e, top.thickness).map((p) => ({ x: p.x / INCH, y: p.y / INCH }))
       : [{ x: 0, y: 0 }, { x: 0, y: t }]);
-  const backs = top.edges.map((e) =>
+  const backs = edges.map((e) =>
     e.kind !== 'finished' ? 0 : layers(e.build) > 1 ? STRIP / INCH : e.build === 'mitered' ? t : 0);
 
   // A strip of stone narrower than its own profile gets a smaller profile instead of a broken shape.
@@ -101,88 +147,110 @@ export function topSolid(top: Shaped): Solid {
   const levels: Level[] = heights.flatMap((y) => [{ y, leaving: false }, { y, leaving: true }]);
   const sides = curves.map((c, i): Side => {
     const x = levels.map((l) => insetAt(c, l) * fit);
-    return {
-      inward: normals[i]!, height: c.at(-1)!.y, back: backs[i]! * fit, x,
-      ...shading(levels, x, c.at(-1)!.y),
-    };
+    return { inward: inward[i]!, height: c.at(-1)!.y, back: backs[i]! * fit, tag: cut.sides[i]!, x, ...shading(levels, x, c.at(-1)!.y) };
   });
 
   const out: Solid = { positions: [], normals: [], uvs: [], indices: [], sideOf: [] };
   const slabEnd = levels.findIndex((l) => l.leaving && l.y >= t - 1e-7);
-  const ringAt = (k: number) => outline.map((c, i) => {
+  /** Every corner of the slab at a level, each a point or a rounded run of points. */
+  const cornersAt = (k: number): Pt[][] => outline.map((c, i) => {
     const before = sides[(i + n - 1) % n]!;
     const after = sides[i]!;
-    return corner(c, before.inward, before.x[k]!, after.inward, after.x[k]!);
+    return radii[i]! > 0
+      ? arc(c, before.inward, before.x[k]!, after.inward, after.x[k]!, radii[i]!)
+      : [corner(c, before.inward, before.x[k]!, after.inward, after.x[k]!)];
   });
-  const start = ringAt(0);
+  const withNormal = (p: Pt, i: number): Face => ({ x: p.x, y: p.y, m: 'm' in p ? (p as Face).m : inward[i]! });
+  const pathOf = (corners: Pt[][], i: number): Face[] =>
+    [...lastHalf(corners[i]!), ...firstHalf(corners[(i + 1) % n]!)].map((p) => withNormal(p, i));
 
   /** One step down one side, using its rounded shading. */
-  const face = (i: number, k: number, a: Pt, b: Pt, a2: Pt, b2: Pt) => {
+  const face = (i: number, k: number, start: Face[], now: Face[], then: Face[]) => {
     const s = sides[i]!;
     const [n0, n1] = s.smooth[k]!;
-    const world = (m: Pt): [number, number, number] => [s.inward.x * m.x, -m.y, s.inward.y * m.x];
-    const uv = (p: Pt, j: number, end: number): [number, number] => {
-      const from = start[(i + end) % n]!;
+    const put = (p: Face, from: Face, j: number, tilt: Pt) => {
+      const { m } = p;
       // along the side as drawn, away from the surface by the distance travelled
-      const along = (p.x - from.x) * s.inward.y - (p.y - from.y) * s.inward.x;
-      return [
-        from.x + along * s.inward.y - s.inward.x * s.travel[j]!,
-        from.y - along * s.inward.x - s.inward.y * s.travel[j]!,
-      ];
+      const along = (p.x - from.x) * m.y - (p.y - from.y) * m.x;
+      return vertex(out, p, levels[j]!.y, [m.x * tilt.x, -tilt.y, m.y * tilt.x], [
+        from.x + along * m.y - m.x * s.travel[j]!, from.y - along * m.x - m.y * s.travel[j]!,
+      ]);
     };
-    const y0 = levels[k]!.y;
-    const y1 = levels[k + 1]!.y;
-    const v = [
-      vertex(out, a, y0, world(n0), uv(a, k, 0)), vertex(out, b, y0, world(n0), uv(b, k, 1)),
-      vertex(out, a2, y1, world(n1), uv(a2, k + 1, 0)), vertex(out, b2, y1, world(n1), uv(b2, k + 1, 1)),
-    ] as const;
-    triangle(out, i, v[0], v[1], v[2]);
-    triangle(out, i, v[1], v[3], v[2]);
+    const a = now.map((p, j) => put(p, start[j]!, k, n0));
+    const b = then.map((p, j) => put(p, start[j]!, k + 1, n1));
+    for (let j = 0; j + 1 < a.length; j++) {
+      triangle(out, s.tag, a[j]!, a[j + 1]!, b[j]!);
+      triangle(out, s.tag, a[j + 1]!, b[j + 1]!, b[j]!);
+    }
   };
 
-  // the slab itself
-  cap(out, start, 0, true);
-  let ring = start;
+  // the slab itself, with its openings
+  const holes = top.cutouts.filter((c) => c.kind !== 'farmhouse')
+    .map((c) => cutoutRing(top, c).map((p) => ({ ...p, x: p.x / INCH, y: p.y / INCH })));
+  const first = cornersAt(0);
+  cap(out, first.flat(), 0, true, holes);
+  let corners = first;
   for (let k = 0; k + 1 < slabEnd; k++) {
-    const next = ringAt(k + 1);
-    for (let i = 0; i < n; i++) face(i, k, ring[i]!, ring[(i + 1) % n]!, next[i]!, next[(i + 1) % n]!);
-    ring = next;
+    const next = cornersAt(k + 1);
+    for (let i = 0; i < n; i++) face(i, k, pathOf(first, i), pathOf(corners, i), pathOf(next, i));
+    corners = next;
   }
-  cap(out, ring, t, false);
+  cap(out, corners.flat(), t, false, holes);
+  for (const h of holes) holeWall(out, h, t);
 
   // what hangs below it, one closed piece per side
   for (let i = 0; i < n; i++) {
     const s = sides[i]!;
     if (s.height <= t + 1e-7) continue;
+    const j = (i + 1) % n;
     const prev = sides[(i + n - 1) % n]!;
-    const next = sides[(i + 1) % n]!;
-    const a = outline[i]!;
-    const b = outline[(i + 1) % n]!;
+    const next = sides[j]!;
     const last = levels.findIndex((l) => l.y >= s.height - 1e-7);
-    const slice = (k: number): [Pt, Pt, Pt, Pt] => {
+    const slice = (k: number): { outer: Face[]; ring: Pt[] } => {
       const l = levels[k]!;
       // mitered into a neighbour that is just as deep here, square where the neighbour has stopped
       const deep = (o: Side) => (l.leaving ? o.height > l.y + 1e-7 : o.height > l.y - 1e-7) && o.height > t + 1e-7;
       const p = deep(prev);
       const q = deep(next);
-      return [
-        corner(a, prev.inward, p ? prev.x[k]! : 0, s.inward, s.x[k]!),
-        corner(b, s.inward, s.x[k]!, next.inward, q ? next.x[k]! : 0),
-        corner(b, s.inward, s.back, next.inward, q ? next.back : 0),
-        corner(a, prev.inward, p ? prev.back : 0, s.inward, s.back),
-      ];
+      // a rounded corner is shared: each side takes its half, cut square across the middle
+      const begin = (x: number, other: number): Pt[] => radii[i]! > 0
+        ? lastHalf(arc(outline[i]!, prev.inward, x, s.inward, x, radii[i]!))
+        : [corner(outline[i]!, prev.inward, other, s.inward, x)];
+      const end = (x: number, other: number): Pt[] => radii[j]! > 0
+        ? firstHalf(arc(outline[j]!, s.inward, x, next.inward, x, radii[j]!))
+        : [corner(outline[j]!, s.inward, x, next.inward, other)];
+      const outer = [...begin(s.x[k]!, p ? prev.x[k]! : 0), ...end(s.x[k]!, q ? next.x[k]! : 0)].map((v) => withNormal(v, i));
+      const inner = [...begin(s.back, p ? prev.back : 0), ...end(s.back, q ? next.back : 0)];
+      return { outer, ring: [...outer, ...inner.reverse()] };
     };
     let now = slice(slabEnd);
-    cap(out, now, t, true);
+    const start = pathOf(first, i);
+    cap(out, now.ring, t, true);
     for (let k = slabEnd; k < last; k++) {
       const then = slice(k + 1);
-      face(i, k, now[0], now[1], then[0], then[1]);
-      for (let j = 1; j < 4; j++) {
-        flat(out, now[j]!, now[(j + 1) % 4]!, then[j]!, then[(j + 1) % 4]!, levels[k]!.y, levels[k + 1]!.y);
+      face(i, k, start, now.outer, then.outer);
+      for (let v = now.outer.length - 1; v < now.ring.length; v++) {
+        const w = (v + 1) % now.ring.length;
+        flat(out, now.ring[v]!, now.ring[w]!, then.ring[v]!, then.ring[w]!, levels[k]!.y, levels[k + 1]!.y);
       }
       now = then;
     }
-    cap(out, now, s.height, false);
+    cap(out, now.ring, s.height, false);
+  }
+  return out;
+}
+
+/** The backsplash pieces, sitting on the surface. */
+export function splashSolid(top: Stone): Solid {
+  const out: Solid = { positions: [], normals: [], uvs: [], indices: [], sideOf: [] };
+  for (const b of splashBlocks(top, corner)) {
+    const ring = b.ring.map((p) => ({ x: p.x / INCH, y: p.y / INCH }));
+    const h = b.height / INCH;
+    const from = out.sideOf.length;
+    cap(out, ring, -h, true);
+    ring.forEach((p, i) => flat(out, p, ring[(i + 1) % 4]!, p, ring[(i + 1) % 4]!, -h, 0));
+    cap(out, ring, 0, false);
+    out.sideOf.fill(b.side, from);
   }
   return out;
 }
@@ -242,6 +310,18 @@ function triangle(out: Solid, side: number, a: number, b: number, c: number): vo
   out.sideOf.push(side);
 }
 
+/** The polished inside of an opening. */
+function holeWall(out: Solid, ring: RingPoint[], t: number): void {
+  const row = (down: number) => ring.map((p) => vertex(out, p, down, [-p.nx, 0, -p.ny], [p.x - p.nx * down, p.y - p.ny * down]));
+  const a = row(0);
+  const b = row(t);
+  ring.forEach((_, i) => {
+    const j = (i + 1) % ring.length;
+    triangle(out, -1, a[i]!, b[i]!, a[j]!);
+    triangle(out, -1, a[j]!, b[i]!, b[j]!);
+  });
+}
+
 /** A plain upright or level piece, shaded flat. */
 function flat(out: Solid, a: Pt, b: Pt, a2: Pt, b2: Pt, y0: number, y1: number): void {
   const p = [[a.x, -y0, a.y], [b.x, -y0, b.y], [a2.x, -y1, a2.y], [b2.x, -y1, b2.y]] as const;
@@ -251,37 +331,26 @@ function flat(out: Solid, a: Pt, b: Pt, a2: Pt, b2: Pt, y0: number, y1: number):
   const n = [d1[1]! * d2[2]! - d1[2]! * d2[1]!, d1[2]! * d2[0]! - d1[0]! * d2[2]!, d1[0]! * d2[1]! - d1[1]! * d2[0]!];
   const len = Math.hypot(...n);
   const normal: [number, number, number] = len < 1e-12 ? [0, 1, 0] : [n[0]! / len, n[1]! / len, n[2]! / len];
-  const v = [vertex(out, a, y0, normal, [a.x, a.y]), vertex(out, b, y0, normal, [b.x, b.y]),
-    vertex(out, a2, y1, normal, [a2.x, a2.y]), vertex(out, b2, y1, normal, [b2.x, b2.y])] as const;
+  // the pattern continues down the face
+  const uv = (q: Pt, y: number): [number, number] => [q.x + normal[0] * y, q.y + normal[2] * y];
+  const v = [vertex(out, a, y0, normal, uv(a, y0)), vertex(out, b, y0, normal, uv(b, y0)),
+    vertex(out, a2, y1, normal, uv(a2, y1)), vertex(out, b2, y1, normal, uv(b2, y1))] as const;
   triangle(out, -1, v[0], v[1], v[2]);
   triangle(out, -1, v[1], v[3], v[2]);
 }
 
-function cap(out: Solid, ring: Pt[], down: number, up: boolean): void {
-  const v = ring.map((p) => vertex(out, p, down, [0, up ? 1 : -1, 0], [p.x, p.y]));
-  for (const [a, b, c] of triangulate(ring)) triangle(out, -1, v[a]!, v[up ? c : b]!, v[up ? b : c]!);
-}
-
-/** Cuts a clockwise outline into triangles, one ear at a time. */
-export function triangulate(ring: Pt[]): [number, number, number][] {
-  const left = ring.map((_, i) => i);
-  const turn = (a: Pt, b: Pt, c: Pt) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-  const found: [number, number, number][] = [];
-  while (left.length > 3) {
-    const m = left.length;
-    const ear = left.findIndex((_, i) => {
-      const [a, b, c] = [left[(i + m - 1) % m]!, left[i]!, left[(i + 1) % m]!];
-      if (turn(ring[a]!, ring[b]!, ring[c]!) <= 1e-12) return false;
-      return left.every((j) => {
-        if (j === a || j === b || j === c) return true;
-        const p = ring[j]!;
-        return !(turn(ring[a]!, ring[b]!, p) >= 0 && turn(ring[b]!, ring[c]!, p) >= 0 && turn(ring[c]!, ring[a]!, p) >= 0);
-      });
-    });
-    const i = ear < 0 ? 0 : ear;
-    found.push([left[(i + m - 1) % m]!, left[i]!, left[(i + 1) % m]!]);
-    left.splice(i, 1);
+function cap(out: Solid, ring: Pt[], down: number, up: boolean, holes: Pt[][] = []): void {
+  const all = [ring, ...holes].flat();
+  const starts: number[] = [];
+  holes.reduce((at, h) => (starts.push(at), at + h.length), ring.length);
+  const v = all.map((p) => vertex(out, p, down, [0, up ? 1 : -1, 0], [p.x, p.y]));
+  const cuts = earcut(all.flatMap((p) => [p.x, p.y]), starts);
+  for (let i = 0; i < cuts.length; i += 3) {
+    const [a, b, c] = [cuts[i]!, cuts[i + 1]!, cuts[i + 2]!];
+    const [p, q, r] = [all[a]!, all[b]!, all[c]!];
+    const clockwise = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0;
+    // seen from above, clockwise on the plan faces down
+    if (clockwise === up) triangle(out, -1, v[a]!, v[c]!, v[b]!);
+    else triangle(out, -1, v[a]!, v[b]!, v[c]!);
   }
-  found.push([left[0]!, left[1]!, left[2]!]);
-  return found;
 }

@@ -3,8 +3,9 @@
 A Windows desktop program for designing countertops, in the style of 2020 Design: draw the tops in plan, see them in 3D,
 and hand the fabricator a complete package.
 
-**Stages 1 and 2 of 5 (Draw, See) are built:** straight, L, U and island tops with typed sizes, 2 cm and 3 cm, laminated and
-mitered edges, and a 3D view with stone materials, photos of real slabs and saved pictures. Cutouts come next. See the
+**Stages 1 to 3 of 5 (Draw, See, Detail) are built:** straight, L, U, island and free-shape tops with typed sizes, 2 cm and
+3 cm, laminated, mitered and waterfall edges, sinks, cooktops, holes, seams and backsplash, and a 3D view with stone
+materials, photos of real slabs and saved pictures. Drawings and the fabricator package come next. See the
 [design](docs/superpowers/specs/2026-12-23-countertop-design-design.md).
 
 ## Using it
@@ -13,12 +14,17 @@ mitered edges, and a 3D view with stone materials, photos of real slabs and save
 - Click a side to set its edge. Drag a top to move it; it lines up with its neighbours.
 - Drag empty space to pan, scroll to zoom.
 - **Both** or **3D** shows the design in 3D: drag to turn it, right-drag to slide, scroll to zoom to the mouse, click an edge to select it.
+- Select a top and pick a sink, cooktop or hole on the left. Drag it along the top, or type where it goes. **Keep this size** saves
+  your own sizes on this computer.
+- **Turn into a free shape** gives every corner a handle to drag. Corners between two finished sides can be rounded.
+- **Worth checking** lists advice, such as thin stone beside a sink. It never stops you.
+- The 3D picture sharpens and gains soft shadows when you stop moving. **Save picture** always waits for the finished one.
 - **Add a photo** makes a material from a straight-on picture of a slab. Type the real width it shows.
 
 | Key | Does |
 |---|---|
 | R, M | Turn, mirror the selected top |
-| Ctrl+D, Delete | Duplicate, delete it |
+| Ctrl+D, Delete | Duplicate it, delete the selected sink, seam or top |
 | F | Fit everything in view |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 

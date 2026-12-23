@@ -18,6 +18,8 @@ export interface State {
   fileName: string | null;
   topId: number | null;
   side: number | null;
+  /** The selected cutout or seam. */
+  item: number | null;
   message: string | null;
   /** A design left over from a crash, waiting for an answer. */
   recovery: Design | null;
@@ -30,7 +32,7 @@ export type View = 'plan' | 'both' | '3d';
 
 const blank = emptyDesign();
 let state: State = {
-  history: start(blank), saved: blank, fileName: null, topId: null, side: null, message: null, recovery: null, fit: 0, view: 'plan',
+  history: start(blank), saved: blank, fileName: null, topId: null, side: null, item: null, message: null, recovery: null, fit: 0, view: 'plan',
 };
 const listeners = new Set<() => void>();
 const RECOVERY_DELAY = 1500;
@@ -39,8 +41,11 @@ let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
 function set(change: Partial<State>): void {
   const before = state;
   state = { ...state, ...change };
-  if (state.topId !== null && !state.history.present.tops.some((t) => t.id === state.topId)) {
-    state = { ...state, topId: null, side: null };
+  const top = selectedTop(state);
+  if (!top) state = { ...state, topId: null, side: null, item: null };
+  else {
+    if (state.side !== null && !top.edges[state.side]) state = { ...state, side: null };
+    if (state.item !== null && ![...top.cutouts, ...top.seams].some((i) => i.id === state.item)) state = { ...state, item: null };
   }
   if (before.history.present !== state.history.present || before.saved !== state.saved) designChanged();
   listeners.forEach((l) => l());
@@ -77,11 +82,16 @@ export function run(command: Command): string | null {
   const r = apply(state.history.present, command);
   if (!r.ok) return r.error;
   const added = command.type === 'add' || command.type === 'duplicate';
+  const placed = command.type === 'addCutout' || command.type === 'addSeam';
+  const item = state.history.present.nextId;
+  const renumbered = command.type === 'addPoint' || command.type === 'removePoint';
   if (fingerprint(r.design) === fingerprint(state.history.present)) return null;
   set({
     history: push(state.history, r.design),
     message: null,
-    ...(added && { topId: r.design.tops.at(-1)!.id, side: null, fit: state.fit + 1 }),
+    ...(added && { topId: r.design.tops.at(-1)!.id, side: null, item: null, fit: state.fit + 1 }),
+    ...(placed && { topId: command.id, side: null, item }),
+    ...(renumbered && { side: null }),
   });
   return null;
 }
@@ -92,7 +102,7 @@ export function runOrTell(command: Command): void {
   if (error) set({ message: error });
 }
 
-export const select = (topId: number | null, side: number | null = null): void => set({ topId, side });
+export const select = (topId: number | null, side: number | null = null, item: number | null = null): void => set({ topId, side, item });
 export const show = (view: View): void => set({ view });
 export const tell = (message: string | null): void => set({ message });
 
@@ -102,7 +112,7 @@ export function commitTyping(): void {
 }
 
 function load(design: Design, fileName: string | null, saved: Design): void {
-  set({ history: start(design), saved, fileName, topId: null, side: null, message: null, fit: state.fit + 1 });
+  set({ history: start(design), saved, fileName, topId: null, side: null, item: null, message: null, fit: state.fit + 1 });
 }
 
 async function save(saveAs: boolean): Promise<boolean> {
@@ -152,7 +162,10 @@ export async function runApp(command: AppCommand): Promise<void> {
     case 'delete':
     case 'rotate':
     case 'mirror':
-      if (id !== null) runOrTell({ type: command, id });
+      if (id === null) return;
+      // with a sink or seam selected, Delete means that and never the whole top
+      if (command === 'delete' && state.item !== null) runOrTell({ type: 'removeItem', id, item: state.item });
+      else runOrTell({ type: command, id });
       return;
   }
   if (busy) return;

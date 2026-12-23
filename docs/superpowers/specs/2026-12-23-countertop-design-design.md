@@ -96,10 +96,11 @@ square: any corner angle can be typed.
 | Laminated, 2 layers | 2 cm | 4 cm |
 | Laminated, 3 layers | 2 cm | 6 cm |
 | Mitered apron | 2 cm, 3 cm | typed, default 2 1/2" |
+| Waterfall | 2 cm, 3 cm | down to the floor |
 
 | Profile | Available on |
 |---|---|
-| Eased, pencil round, bevel | every build |
+| Eased, pencil round, bevel | every build; the only ones for mitered and waterfall |
 | Half bullnose, full bullnose | single and laminated |
 | Ogee, Dupont | laminated, and single 3 cm (2 cm alone is too thin) |
 | Stepped (each lower layer set back 3/8") | laminated only |
@@ -115,6 +116,15 @@ direction. The pattern runs over the edge and is never mirrored when a top is.
 **Cutouts.** Sinks (undermount, drop-in, farmhouse), cooktops and holes. Each has a size, corner radius, setback, and an
 optional make and model. Version 1 ships generic sizes and lets users save their own. Any cutout can be marked "cut
 from manufacturer's template", which prints on the drawing instead of a size to cut to.
+
+A cutout is placed from a side: its center from that side's end, and its setback from the edge. It must stay inside the
+stone; a change that would break through is refused with the reason. A farmhouse sink opens the front edge. The user's
+own sizes are kept on the computer for later designs.
+
+**Backsplash.** Any side against a wall can have one, 4" on new tops, any height up to 60", in 2 cm stone *(my call)*.
+
+**Corners.** Any corner between two finished sides can be rounded, inside or outside. L, U and end corners take a typed
+angle from 45 to 150 degrees. Any top can be turned into a free shape, whose corners are dragged, added or removed.
 
 **Seams.** The user can place *preferred* seams. They print as "preferred, fabricator to confirm", because the final
 position depends on the slab.
@@ -200,8 +210,9 @@ The room comes last because a top can be drawn and sent without one *(my call)*.
 
 ## Risks
 
-- **Photo-quality stills.** `three-gpu-pathtracer` describes its WebGPU version as not yet stable, and it failed in a
-  test on a machine without a graphics card. Version 1 uses the real-time renderer; try it on a real PC after stage 2.
+- **Photo-quality stills.** `three-gpu-pathtracer` describes its WebGPU version as not yet stable. Version 1 instead
+  keeps refining the picture while the view is still, averaging many real-time frames lit from many directions. That
+  gives soft shadows and shading in corners on any graphics card, but no mirror-like reflections between objects.
 - **Cutout exports.** The early test exported only an outline to DXF. Cutouts and arcs are still to be proven.
 - **Fabricator needs.** The package follows common practice, not a specific fabricator's request. Show them a sample
   before stage 4 is finished.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { formatFeet, formatLength, INCH, MM, parseLength } from '../src/geometry/units';
 import { buildsFor, edgeHeight, edgeSection, PROFILES, profileCurve, profilesFor, type Edge } from '../src/geometry/edges';
-import { area, dimLines, localOutline, sideLengths, sideNames, worldOutline } from '../src/geometry/outline';
+import { area, dimLines, isSimple, lengthsOf, localOutline, sideNames, worldOutline } from '../src/geometry/outline';
 
 const TWO = 20 * MM;
 const THREE = 30 * MM;
@@ -49,7 +49,7 @@ describe('lengths', () => {
 });
 
 describe('edges', () => {
-  const edge = (e: Partial<Edge>): Edge => ({ kind: 'finished', build: 'single', profile: 'eased', apron: 2.5 * INCH, overhang: 0, ...e });
+  const edge = (e: Partial<Edge>): Edge => ({ kind: 'finished', build: 'single', profile: 'eased', apron: 2.5 * INCH, overhang: 0, splash: 0, ...e });
 
   test('finished heights', () => {
     expect(edgeHeight(edge({}), TWO)).toBe(20 * MM);
@@ -59,8 +59,8 @@ describe('edges', () => {
   });
 
   test('laminated builds are for 2 cm only', () => {
-    expect(buildsFor(TWO)).toEqual(['single', 'laminated2', 'laminated3', 'mitered']);
-    expect(buildsFor(THREE)).toEqual(['single', 'mitered']);
+    expect(buildsFor(TWO)).toEqual(['single', 'laminated2', 'laminated3', 'mitered', 'waterfall']);
+    expect(buildsFor(THREE)).toEqual(['single', 'mitered', 'waterfall']);
   });
 
   test('profiles depend on the build', () => {
@@ -106,10 +106,21 @@ describe('outlines', () => {
     expect(area(localOutline('u', U))).toBe((120 * 25.5 + 54.5 * 25.5 + 34.5 * 30) * INCH ** 2);
   });
 
+  test('angled corners keep typed lengths and depths', () => {
+    const o = localOutline('l', L, { angles: { corner: 100 } });
+    const len = (i: number) => Math.hypot(o[(i + 1) % 6]!.x - o[i]!.x, o[(i + 1) % 6]!.y - o[i]!.y) / INCH;
+    expect([len(0), len(1), len(4), len(5)].map((n) => Math.round(n * 1e4) / 1e4)).toEqual([96, 25.5, 25.5, 72]);
+    // the side wall leans out, away from the stone
+    expect(o[5]!.x).toBeLessThan(0);
+    const s = localOutline('straight', { length: 60 * INCH, depth: 20 * INCH }, { angles: { rightAngle: 135 } });
+    expect(s[2]!.x / INCH).toBeCloseTo(80, 6);
+    expect(isSimple(localOutline('u', U, { angles: { leftCorner: 80, rightCorner: 110 } }))).toBe(true);
+  });
+
   test('every side has a name and a length', () => {
     expect(sideNames('l')).toHaveLength(localOutline('l', L).length);
     expect(sideNames('u')).toHaveLength(localOutline('u', U).length);
-    expect(sideLengths('l', L).map((n) => n / INCH)).toEqual([96, 25.5, 70.5, 46.5, 25.5, 72]);
+    expect(lengthsOf(localOutline('l', L)).map((n) => n / INCH)).toEqual([96, 25.5, 70.5, 46.5, 25.5, 72]);
   });
 
   test.each([0, 90, 180, 270] as const)('turning %i keeps size and position', (rotation) => {

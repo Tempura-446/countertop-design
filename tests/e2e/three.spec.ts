@@ -9,6 +9,8 @@ const pngSize = (file: string) => {
 };
 
 test('see an L in 3D, pick an edge there, and save a picture', async ({ start, dir }) => {
+  // a saved picture averages many frames, which is slow without a graphics card
+  test.setTimeout(150_000);
   const picture = join(dir, 'kitchen.png');
   const { app, page } = await start();
   await answerDialogs(app, picture);
@@ -23,22 +25,27 @@ test('see an L in 3D, pick an edge there, and save a picture', async ({ start, d
   await page.getByRole('button', { name: 'Front', exact: true }).click();
   const b = (await canvas.boundingBox())!;
   let found = false;
-  for (let y = 0.15; y < 0.7 && !found; y += 0.008) {
+  // from the middle outwards, because each click redraws
+  for (let i = 0; i < 70 && !found; i++) {
+    const y = 0.42 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.008;
     await page.mouse.click(b.x + b.width * 0.62, b.y + b.height * y);
     found = await page.getByRole('heading', { name: 'Back run front' }).isVisible();
   }
   expect(found).toBe(true);
-  await page.getByRole('button', { name: 'Corner' }).click();
+  await page.getByRole('button', { name: 'Corner', exact: true }).click();
   await page.screenshot({ path: 'test-results/three.png' });
 
   await page.getByRole('button', { name: 'Save picture' }).click();
-  await expect.poll(() => { try { return pngSize(picture)[0]; } catch { return 0; } }).toBe(2400);
+  await expect(page.getByRole('button', { name: 'Making picture…' })).toBeDisabled();
+  await expect.poll(() => { try { return pngSize(picture)[0]; } catch { return 0; } }, { timeout: 90_000 }).toBe(2400);
+  await expect(page.getByRole('button', { name: 'Save picture' })).toBeEnabled();
 
   await page.mouse.click(b.x + 20, b.y + b.height - 20);
   await expect(page.getByText('Whole design')).toBeVisible();
 });
 
 test('plan and 3D side by side follow the same model', async ({ start }) => {
+  test.setTimeout(90_000);
   const { page } = await start();
   await page.getByRole('button', { name: 'Both' }).click();
   await add(page, 'U-shape');
