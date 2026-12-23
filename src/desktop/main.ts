@@ -147,7 +147,8 @@ function createWindow(): void {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // After a crash the recovery copy is kept, so let the window close.
-  win.webContents.on('render-process-gone', () => {
+  win.webContents.on('render-process-gone', (_e, why) => {
+    console.error(`The window stopped: ${why.reason}, code ${why.exitCode}`);
     dirty = false;
     dialog.showErrorBox('Countertop Design stopped working', 'Start it again to get your design back.');
     win?.destroy();

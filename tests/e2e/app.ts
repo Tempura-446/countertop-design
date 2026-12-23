@@ -29,6 +29,10 @@ export const test = base.extend<Fixtures>({
     const running: number[] = [];
     await use(async () => {
       const app = await _electron.launch({ args: ['.', '--no-sandbox', `--user-data-dir=${join(dir, 'profile')}`] });
+      app.on('console', (m) => {
+        // says why, if the window itself crashes
+        if (m.text().startsWith('The window stopped')) console.log(m.text());
+      });
       running.push(await pidOf(app));
       const page = await app.firstWindow();
       page.on('pageerror', (e) => { throw e; });
